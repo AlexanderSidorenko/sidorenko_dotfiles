@@ -1,2 +1,4 @@
+set wrap-lines = yes
+
 bind status C !git commit --verbose
 bind generic    <C-B>   @sh -c "git notes --ref=picks add -m 'Pick Me!' %(commit) || git notes --ref=picks remove %(commit)"
