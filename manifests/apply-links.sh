@@ -7,7 +7,7 @@
 # callers run THIS, reading THAT table:
 #
 #   ../install.sh     --on-conflict prompt   (Ubuntu / macOS, by hand)
-#   ../nix/home.nix   --on-conflict skip     (NixOS activation)
+#   ../nix/home.nix   --on-conflict replace  (NixOS activation; its onConflict option)
 #
 # WHICH KINDS THIS OWNS: link, link-children, copy, firefox-user-js,
 # ssh-include.

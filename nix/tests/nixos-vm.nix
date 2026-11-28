@@ -116,6 +116,13 @@ let
     git -c user.email=test@example.com -c user.name=Test commit -qm seed
 
     chown -R ${user}:users ${home}/.sidorenko_dotfiles
+
+    # A REAL FILE WHERE A LINK GOES, the way a fresh install meets one: an
+    # application wrote its default before the dotfiles were cloned. The
+    # activation must move it aside and link anyway (`onConflict`, default
+    # replace). Seeded as the user, like the application would have.
+    printf 'stale default\n' > ${home}/.tmux.conf
+    chown ${user}:users ${home}/.tmux.conf
   '';
 
   # Only in system scope: the assertions that distinguish it from the default
@@ -346,6 +353,20 @@ pkgs.testers.runNixOSTest {
         out = unit_journal("home-manager-${user}.service")
         assert "apply-links.sh failed" not in out, \
             "the dotfiles activation script failed; see the journal above"
+
+    with subtest("a real file in a link's place is moved aside, and linked over"):
+        machine.succeed("test -L ${home}/.tmux.conf")
+        machine.succeed(
+            "test \"$(readlink ${home}/.tmux.conf)\" = ${home}/.sidorenko_dotfiles/tmux.conf"
+        )
+        backups = machine.succeed(
+            "ls ${home}/.tmux.conf.pre-dotfiles.* 2>/dev/null || true"
+        ).split()
+        assert len(backups) == 1, f"expected one backup of .tmux.conf, found {backups}"
+        assert machine.succeed(f"cat {backups[0]}") == "stale default\n", \
+            "the backup does not hold what was there before"
+        assert "backed up ${home}/.tmux.conf" in unit_journal("home-manager-${user}.service"), \
+            "the replacement was not named in the activation's journal"
 
     # The gsettings unit is bound to graphical-session.target, so it only runs
     # once the user session is up. Wait for the session rather than the unit:

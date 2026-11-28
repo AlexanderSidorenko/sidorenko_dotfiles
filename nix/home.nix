@@ -110,6 +110,26 @@ in
       '';
     };
 
+    onConflict = lib.mkOption {
+      type = lib.types.enum [ "replace" "skip" ];
+      default = "replace";
+      description = ''
+        What activation does when a link's target already exists as something
+        that is not this repo's link — typically a default an application wrote
+        before the dotfiles were cloned (Claude Code's settings.json, a
+        one-line alacritty.toml).
+
+        `replace` (the default): move it aside to
+        `<target>.pre-dotfiles.<timestamp>`, place the link, and say so in the
+        activation's journal. Nothing is lost, and the machine ends up
+        configured.
+
+        `skip`: leave it, warn, and place nothing there, which leaves a fresh
+        install with those links missing and only a journal warning to show
+        for it.
+      '';
+    };
+
     manageGnomeSettings = lib.mkOption {
       type = lib.types.bool;
       default = true;
@@ -248,16 +268,18 @@ in
           # closure, not whatever happens to be checked out right now. Only the
           # link TABLE is read live, via --links.
           #
-          # on-conflict=skip: an activation must never silently replace a real
-          # file in $HOME. Exit 3 means "applied, but something was skipped" —
-          # a warning. Anything else is reported loudly but still does not
-          # abort activation: a dotfile problem must not make the system
-          # un-rebuildable.
+          # on-conflict: `onConflict` above. With `replace`, a real file in
+          # $HOME is never deleted, only moved aside to
+          # <target>.pre-dotfiles.<timestamp> and named in this journal, so the
+          # replacement is never silent. Exit 3 means "applied, but something
+          # was skipped" — a warning. Anything else is reported loudly but
+          # still does not abort activation: a dotfile problem must not make
+          # the system un-rebuildable.
           rc=0
           ${pkgs.bash}/bin/bash ${tools}/apply-links.sh \
             --dotdir "${cfg.livePath}" \
             --links "${cfg.livePath}/manifests/links.txt" \
-            --nixos --on-conflict skip --quiet \
+            --nixos --on-conflict ${cfg.onConflict} --quiet \
             ${if cfg.gui then "--gui" else "--no-gui"} || rc=$?
           case "$rc" in
             0) : ;;

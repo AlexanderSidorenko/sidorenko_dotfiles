@@ -60,6 +60,7 @@ let
 
   requiredOptions = [
     "enable" "livePath" "gui" "manageGnomeSettings" "sourceRev" "managePackages"
+    "onConflict"
   ];
   declaredOptions = builtins.attrNames (evaluated.options.sidorenkoDotfiles or { });
   missingOptions = builtins.filter (o: !(builtins.elem o declaredOptions)) requiredOptions;
