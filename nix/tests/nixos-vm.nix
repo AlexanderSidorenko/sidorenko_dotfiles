@@ -431,6 +431,16 @@ pkgs.testers.runNixOSTest {
             "host. Something is not being measured."
         )
 
+        # A GTK4 key and a Nautilus key, the two whose schemas GNOME's user
+        # manager cannot see on NixOS: both must be in scope AND applied.
+        # A SKIP for either passes every assertion above, which is how a
+        # schema the unit cannot see goes unnoticed.
+        for item in ("FileChooser show-hidden", "preferences default-folder-viewer"):
+            assert any(r.startswith("PASS\tgsettings\t" + item) for r in rows), (
+                f"gsettings row '{item}' did not PASS; its row: "
+                + str([r for r in rows if item in r])
+            )
+
     ${systemScopeTests}
   '';
 }
