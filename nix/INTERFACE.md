@@ -66,6 +66,7 @@ working tree, which would be a local privilege escalation. See `nix/nixos.nix`.
 | `livePath` | **str**, not path | Where the working tree lives. Must stay a string: a Nix path copies the repo into the store and makes every symlink immutable, defeating live editing. |
 | `gui` | bool | Gates `gui`-tagged packages and links. A headless host sets false. |
 | `manageGnomeSettings` | bool | Whether to install the gsettings user unit. |
+| `onConflict` | `"replace"` (default) or `"skip"` | What activation does with a real file where a link goes: move it aside to `<target>.pre-dotfiles.<timestamp>` and link, or leave it and warn. |
 | `managePackages` | bool, default true | Whether packages.txt goes into this user's profile. Set false when `nixosModules.default` installs it system-wide instead. |
 | `sourceRev` | str | The rev the consumer pinned, so activation can warn when the live tree has moved past it. |
 
