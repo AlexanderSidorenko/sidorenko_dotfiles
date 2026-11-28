@@ -2,8 +2,10 @@
 # Shared parser for the manifests in this directory.
 #
 # Sourced by:
+#   ./apply-gsettings.sh                     — gsettings_nixos_schema_dirs only
 #   ./validate.sh                            — checks the manifests
 #   ./apply-links.sh                         — applies links.txt
+#   ./verify-applied.sh                      — measures what the appliers did
 #   ~/.sidorenko_dotfiles/nix-packages.sh    — Ubuntu package install
 #
 # The point of a library rather than three parsers is the same point as the
@@ -162,4 +164,33 @@ manifest_links() {
 
     printf '%s\t%s\t%s\t%s\n' "$kind" "$src" "$dest" "$tags"
   done <"$file"
+}
+
+# gsettings_nixos_schema_dirs
+#
+# Extends XDG_DATA_DIRS, in place, with every per-package GSettings schema
+# directory a NixOS profile carries. Called by ./apply-gsettings.sh and
+# ./verify-applied.sh on NixOS only, before either asks `gsettings` anything.
+#
+# WHY IT IS NEEDED. On NixOS no compiled schema directory holds everything: each
+# package keeps its own under <profile>/share/gsettings-schemas/<name>/, and
+# which of those a process can see depends on who started it. GNOME's user
+# systemd manager sees GNOME's own set and nothing else, so the gsettings unit
+# found no Nautilus and no GTK4 schema and skipped their rows, silently, at
+# every login: "show hidden files" never applied. A terminal started from GNOME
+# sees a different set again, so the verifier and the applier could disagree
+# about the same row.
+#
+# Appended, not prepended, so whatever the session already names wins. An
+# unset XDG_DATA_DIRS means the XDG default, which is restated first, because
+# setting the variable at all replaces that default.
+gsettings_nixos_schema_dirs() {
+  local d extra=""
+  for d in /run/current-system/sw/share/gsettings-schemas/* \
+           "/etc/profiles/per-user/${USER:-$(id -un)}/share/gsettings-schemas"/* \
+           "${HOME:-/nonexistent}/.nix-profile/share/gsettings-schemas"/*; do
+    [[ -d $d/glib-2.0/schemas ]] && extra+="${extra:+:}${d}"
+  done
+  [[ -n $extra ]] || return 0
+  export XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:${extra}"
 }

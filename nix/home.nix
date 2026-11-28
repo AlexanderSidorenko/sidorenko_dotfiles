@@ -82,6 +82,18 @@ let
     bash coreutils gnugrep gnused gawk diffutils findutils glib git
   ]);
 
+  # GTK4's own GSettings schemas, and nothing else of GTK4, for the user
+  # profile. gsettings.txt sets a GTK4 key (the file chooser's show-hidden),
+  # and on NixOS that schema is in no profile at all: GTK4 apps see it only
+  # through their own wrappers, so `gsettings` outside one cannot. Linked into
+  # the profile, ../manifests/manifest-lib.sh's gsettings_nixos_schema_dirs
+  # finds it the same way it finds every other package's. GTK4 is already in
+  # any GNOME closure, so this adds one directory of symlinks.
+  gtk4Schemas = pkgs.runCommand "gtk4-gsettings-schemas" { } ''
+    mkdir -p $out/share/gsettings-schemas
+    ln -s ${pkgs.gtk4}/share/gsettings-schemas/${pkgs.gtk4.name} $out/share/gsettings-schemas/
+  '';
+
 in
 {
   options.sidorenkoDotfiles = {
@@ -179,7 +191,10 @@ in
         # no-nixos); here the packaged font is strictly better — fontconfig
         # finds it in the profile with no cache step to get wrong.
         pkgs.nerd-fonts.droid-sans-mono
-      ]);
+      ])
+      # Whatever `managePackages` says: it belongs to the gsettings layer, not
+      # to packages.txt. See `gtk4Schemas` above.
+      ++ lib.optional (cfg.gui && cfg.manageGnomeSettings) gtk4Schemas;
 
     # Left on regardless of `managePackages`: with the font installed
     # system-wide through ./nixos.nix this is what makes the user's fontconfig
