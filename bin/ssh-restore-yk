@@ -31,6 +31,9 @@
 #              label. Left as it is, and kept out of the config.
 #   skipped    not ed25519-sk, not ssh:<name>-<label>, or carrying a user id:
 #              not made by the enrollers
+#   left out   <name> is this machine, which a token may well hold a credential
+#              for (the other machines log in here with it). Nothing is
+#              written: a handle to log in to yourself is never used
 #
 # ~/.ssh/config. Every handle restored or in place ends up named there, the
 # way ssh-host-setup.sh names a new key (the edits are shared, bin/lib/ssh-keys.sh):
@@ -45,8 +48,6 @@
 #              The port defaults to 22, which writes no Port line. An empty
 #              address leaves it out, for a destination this machine does not
 #              reach
-#   left out   also: <name> is this machine, which a token may well hold a
-#              credential for, and which needs no block here
 # It shows the whole diff and asks once before writing, and writes through a
 # config that is a link (it_infra's per-host ssh_config), so the change shows
 # up there as a diff to commit.
@@ -137,6 +138,7 @@ printf 'Reading the SSH credentials on %s: enter its FIDO2 PIN, and touch it if 
 report="" stale=0 ours=0
 cfg_names=() cfg_files=() # handles restored or in place, for the config
 row() { report+="$(printf '  %-9s %s' "$1" "$2")"$'\n'; }
+this=$(safe_name "$(hostname -s 2>/dev/null || hostname)")
 
 shopt -s nullglob
 for h in "${tmp}"/id_*; do
@@ -180,6 +182,10 @@ for h in "${tmp}"/id_*; do
     continue
   fi
   ours=$((ours + 1))
+  if [[ ${name} == "${this}" ]]; then
+    row "left out" "${app}: ${name} is this machine"
+    continue
+  fi
 
   want=$(yk_handle "${name}" "${lab}")
   dest="${ssh_dir}/${want}"
@@ -238,7 +244,6 @@ elif ((${#cfg_files[@]})); then
   default_user=${default_user:-${USER:-}}
   creport=""
   crow() { creport+="$(printf '  %-9s %s' "$1" "$2")"$'\n'; }
-  this=$(safe_name "$(hostname -s 2>/dev/null || hostname)")
   # name_in HOST FILE: put FILE in ${work} for HOST, in a Match block of its
   # own when the token's serial is known, in the Host block when it is not.
   name_in() {
@@ -253,10 +258,6 @@ elif ((${#cfg_files[@]})); then
     name=${cfg_names[$i]} file=${cfg_files[$i]}
     if ssh_config_names "${work}" "${file}"; then
       crow named "${file##*/}"
-      continue
-    fi
-    if [[ ${name} == "${this}" ]]; then
-      crow "left out" "${file##*/}: ${name} is this machine"
       continue
     fi
     hosts=$(ssh_config_hosts_for "${work}" "${name}")
