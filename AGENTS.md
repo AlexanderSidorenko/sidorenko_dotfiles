@@ -317,9 +317,12 @@ This repo is distributed from a personal GitHub account and is **PUBLIC**. Treat
 anything on `master` as world-readable.
 
 ### Remotes and branches
-- `origin` — personal repo (SSH, pushable). Default destination for everything generic.
+- `origin` — personal repo on GitHub (SSH, pushable). The public face.
+- `forgejo` — the same repo on the self-hosted Forgejo, through the `forgejo` ssh
+  alias (`forgejo:alexander/sidorenko_dotfiles.git`). It carries the same `master`
+  as `origin`, so losing either host loses nothing.
 - `master` — the public baseline. All generic, machine-agnostic config lives here,
-  pushed to `origin/master`.
+  pushed to `master` on both `origin` and `forgejo`.
 - Work machines also have a `job` remote and check out a `job` branch that layers
   machine-/work-specific commits on top of `master`. `job` is always kept rebased on
   `origin/master` — master is the baseline, never the reverse.
@@ -334,9 +337,10 @@ the reverse) — it is **not** a claim that published commits are immutable.
 - Amend, squash and reorder freely on `master` and on `job`, before or after
   publishing. Do not treat a pushed commit as frozen, and do not ask whether
   rewriting is allowed — it is.
-- Publish a rewrite with `--force-with-lease`, never a bare `--force`: the lease
-  is what catches a remote that someone else moved. Where a branch name collides
-  with a remote name — `job` does here — pin the lease explicitly:
+- Publish a rewrite of `master` to both `origin` and `forgejo`, with
+  `--force-with-lease`, never a bare `--force`: the lease is what catches a remote
+  that someone else moved. Where a branch name collides with a remote name — `job`
+  does here — pin the lease explicitly:
   `git push --force-with-lease=refs/heads/job:<sha> job refs/heads/job:refs/heads/job`
 - Rewriting `master` reparents `job`, so rebase `job` onto the new `master` and
   force-push that too. Both halves, or the fold is silently broken.
@@ -352,20 +356,23 @@ the reverse) — it is **not** a claim that published commits are immutable.
   rules; neither implies the other.
 
 ### The rule that matters: never leak
-Never commit work-/employer-specific content to `master` or push it to `origin`:
+Never commit work-/employer-specific content to `master` or push it to `origin`
+or `forgejo`:
 internal hostnames (beyond public ones already here), internal URLs, credentials,
 proprietary tooling, work-only paths. When unsure whether a change is generic or
 work-specific, **STOP and ASK** — never guess toward `master`.
 
 ### Before any change
-1. `git fetch origin`; rebase the current branch onto `origin/master` if behind.
+1. `git fetch --multiple origin forgejo`; rebase the current branch onto
+   `origin/master` if behind. If `forgejo/master` holds commits `origin/master`
+   does not, the two have diverged: stop and ask before rebasing or pushing.
 2. If a `job` remote exists: `git fetch job`; rebase `job` if behind.
 
 ### Where a change goes (classify and switch branch BEFORE editing)
 - Generic / machine-agnostic → `master`; when a push is requested, it goes to
-  `origin master`.
+  `master` on both `origin` and `forgejo`.
 - Work-/machine-specific → `job`; when a push is requested, it goes to the `job`
-  remote. Never `origin`.
+  remote. Never `origin` or `forgejo`.
 - After a generic commit lands on `master` (work machine): rebase `job` onto the
   new `master`; push (`--force-with-lease`, to the `job` remote) only on request.
 
@@ -393,11 +400,16 @@ commit was made this way and its fold needs verifying by hand.
 
 ### Commit & push policy
 **Committing and pushing are one action here.** Anything committed is pushed to
-its remote in the same breath — `master` → `origin`, `job` → the `job` remote —
-without stopping to ask. Do not leave a commit sitting unpushed and do not ask
-whether to push; an unpushed commit is the failure mode, because it strands the
-change on one machine and leaves the next machine's sync reconciling a divergence
-that never needed to exist.
+its remotes in the same breath — `master` → `origin` and `forgejo`, `job` → the
+`job` remote — without stopping to ask. Do not leave a commit sitting unpushed and
+do not ask whether to push; an unpushed commit is the failure mode, because it
+strands the change on one machine and leaves the next machine's sync reconciling a
+divergence that never needed to exist.
+
+`master` goes to both remotes every time. The forge runs on a home server and is
+sometimes unreachable: when one push fails, still make the other, and report the
+failed one so it is caught up later. A remote left behind silently is the same
+failure as an unpushed commit, only slower to notice.
 
 This deliberately overrides the global default in `~/.claude/CLAUDE.md`, which
 requires per-push confirmation and grants the exception to repos that state their
@@ -405,8 +417,8 @@ own policy. This is that statement.
 
 What does *not* relax, because it governs **what** is published rather than
 whether to publish:
-- Never let work-/machine-specific content reach `origin` — see "never leak"
-  above. Classify onto the right branch *before* committing, not after.
+- Never let work-/machine-specific content reach `origin` or `forgejo` — see
+  "never leak" above. Classify onto the right branch *before* committing, not after.
 - Force-push only with `--force-with-lease`, and pin the lease to the ref.
 - Push both halves after a `master` rewrite: `master`, then `job` rebased onto
   it. Half a fold published is worse than none.
