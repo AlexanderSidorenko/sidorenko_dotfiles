@@ -86,6 +86,18 @@ ask() {
   printf '%s' "${answer:-$default}"
 }
 
+# yk_only_serial — the serial of the one YubiKey plugged in; dies unless
+# there is exactly one, so a credential lands on the token you mean.
+yk_only_serial() {
+  local s serials=()
+  while IFS= read -r s; do # a read loop, not mapfile: macOS's stock bash 3.2 has none
+    [[ -n "${s}" ]] && serials+=("${s}")
+  done < <(ykman list --serials 2>/dev/null || true)
+  ((${#serials[@]} == 1)) ||
+    die "Plug in exactly one YubiKey (found ${#serials[@]}), so the credential lands on the token you mean."
+  printf '%s' "${serials[0]}"
+}
+
 ssh_dir="${SSH_HOST_SETUP_DIR:-$HOME/.ssh}"
 config_path="${ssh_dir}/config"
 ssh_cmd=(ssh)
@@ -213,17 +225,19 @@ tpm)
 yubikey)
   ssh -Q key 2>/dev/null | grep -qx 'sk-ssh-ed25519@openssh.com' ||
     die "This OpenSSH cannot make security-key keys (it was built without FIDO support)."
+  # The tokens this run has given a credential, space-separated: a second
+  # credential for one destination belongs on another token, and a swap that
+  # did not happen would otherwise put both on the first.
+  done_serials=" "
   while :; do
     serial=unknown
     if command -v ykman >/dev/null 2>&1; then
-      serials=() # a read loop, not mapfile: macOS's stock bash 3.2 has none
-      while IFS= read -r s; do
-        [[ -n "${s}" ]] && serials+=("${s}")
-      done < <(ykman list --serials 2>/dev/null || true)
-      if ((${#serials[@]} != 1)); then
-        die "Plug in exactly one YubiKey (found ${#serials[@]}), so the credential lands on the token you mean."
+      serial="$(yk_only_serial)"
+      if [[ "${done_serials}" == *" ${serial} "* ]]; then
+        yellow "YubiKey ${serial} already has a credential for ${friendly_name} from this run."
+        ask "Unplug it, plug in the next token, then press Enter" >/dev/null
+        continue
       fi
-      serial="${serials[0]}"
       fido_info="$(ykman --device "${serial}" fido info 2>/dev/null || true)"
       case "$(yk_pin_state "${fido_info}")" in
       notset) die "YubiKey ${serial} has no FIDO2 PIN, and verify-required needs one: ykman fido access change-pin" ;;
@@ -250,6 +264,15 @@ yubikey)
       esac
     fi
     if ((generate)); then
+      # The label prompt sits between the check above and ssh-keygen, which
+      # uses whatever token is plugged in when it runs. Checked again, so a
+      # token swapped meanwhile cannot take the credential while the comment
+      # names the other one.
+      if [[ "${serial}" != unknown ]]; then
+        now="$(yk_only_serial)"
+        [[ "${now}" == "${serial}" ]] ||
+          die "YubiKey ${serial} was checked, but ${now} is plugged in now. Run this again with the token you mean."
+      fi
       green "Making a resident credential ${application} on YubiKey ${serial}. Touch it when it blinks, then enter its FIDO2 PIN."
       yellow "If ssh-keygen says a credential for ${application} already exists on the token, answering yes REPLACES it, and every server that trusts the old one stops accepting this token. Answer no unless that is what you want."
       ssh-keygen -t ed25519-sk -O resident -O verify-required -O "application=${application}" \
@@ -260,9 +283,11 @@ yubikey)
     new_pubs+=("${key_path}.pub")
     new_kinds+=(yubikey)
     new_opts+=("verify-required")
+    [[ "${serial}" != unknown ]] && done_serials+="${serial} "
 
-    another="$(ask "Enrol another YubiKey for ${friendly_name}? Swap the token in first (y/n)" n)"
+    another="$(ask "Enrol another YubiKey for ${friendly_name}? (y/n)" n)"
     [[ "${another}" =~ ^[Yy] ]] || break
+    ask "Unplug YubiKey ${serial}, plug in the next one, then press Enter" >/dev/null
   done
   ;;
 
