@@ -36,11 +36,17 @@
 # way ssh-host-setup.sh names a new key (the edits are shared, bin/lib/ssh-keys.sh):
 #   named      an IdentityFile line already names it: nothing to do
 #   added      a Host block for <name> exists (`Host git.jfj.sh` counts for
-#              gitjfjsh): an IdentityFile line goes into it
+#              gitjfjsh): the handle goes in a `Match originalhost <name> exec
+#              "yk-plugged <serial>"` block after it, offered only while this
+#              token is plugged in (bin/yk-plugged). Without ykman the serial
+#              is unknown, and it goes in the Host block instead
 #   new block  no Host block: it asks for the address, user and port and writes
-#              one above the dotfiles Include. The port defaults to 22, which
-#              writes no Port line. An empty address leaves it out, for a
-#              destination this machine does not reach.
+#              one above the dotfiles Include, then adds the handle as above.
+#              The port defaults to 22, which writes no Port line. An empty
+#              address leaves it out, for a destination this machine does not
+#              reach
+#   left out   also: <name> is this machine, which a token may well hold a
+#              credential for, and which needs no block here
 # It shows the whole diff and asks once before writing, and writes through a
 # config that is a link (it_infra's per-host ssh_config), so the change shows
 # up there as a diff to commit.
@@ -93,6 +99,7 @@ command -v ssh-keygen >/dev/null 2>&1 || die "ssh-keygen is not installed"
 
 # --- the token ---------------------------------------------------------------
 token="the token"
+serial="" # its serial, for the config's Match blocks; empty without ykman
 if command -v ykman >/dev/null 2>&1; then
   serials=() # a read loop, not mapfile: macOS's stock bash 3.2 has none
   while IFS= read -r s; do
@@ -101,8 +108,9 @@ if command -v ykman >/dev/null 2>&1; then
   if ((${#serials[@]} != 1)); then
     die "plug in exactly one YubiKey (found ${#serials[@]}), so the PIN you type goes to the token you mean"
   fi
-  token="YubiKey ${serials[0]}"
-  fido=$(ykman --device "${serials[0]}" fido info 2>/dev/null || true)
+  serial=${serials[0]}
+  token="YubiKey ${serial}"
+  fido=$(ykman --device "${serial}" fido info 2>/dev/null || true)
   case $(yk_pin_state "${fido}") in
     notset) die "${token} has no FIDO2 PIN, and listing its credentials needs one. The enrollers set a PIN before making any, so it holds none of theirs." ;;
     blocked) die "${token}'s FIDO2 PIN is blocked. Only a FIDO reset brings it back, and that erases every credential on it: reset it and enrol it again." ;;
@@ -230,17 +238,31 @@ elif ((${#cfg_files[@]})); then
   default_user=${default_user:-${USER:-}}
   creport=""
   crow() { creport+="$(printf '  %-9s %s' "$1" "$2")"$'\n'; }
+  this=$(safe_name "$(hostname -s 2>/dev/null || hostname)")
+  # name_in HOST FILE: put FILE in ${work} for HOST, in a Match block of its
+  # own when the token's serial is known, in the Host block when it is not.
+  name_in() {
+    if [[ -n ${serial} ]]; then
+      ssh_config_add_yk "${work}" "$1" "${serial}" "$2" >"${work}.next"
+    else
+      ssh_config_add_ids "${work}" "$1" "$2" >"${work}.next"
+    fi
+    mv -- "${work}.next" "${work}"
+  }
   for i in "${!cfg_files[@]}"; do
     name=${cfg_names[$i]} file=${cfg_files[$i]}
     if ssh_config_names "${work}" "${file}"; then
       crow named "${file##*/}"
       continue
     fi
+    if [[ ${name} == "${this}" ]]; then
+      crow "left out" "${file##*/}: ${name} is this machine"
+      continue
+    fi
     hosts=$(ssh_config_hosts_for "${work}" "${name}")
     if [[ -n ${hosts} && ${hosts} != *$'\n'* ]]; then
-      ssh_config_add_ids "${work}" "${hosts}" "${file}" >"${work}.next"
-      mv -- "${work}.next" "${work}"
-      crow added "${file##*/} to Host ${hosts}"
+      name_in "${hosts}" "${file}"
+      crow added "${file##*/} for Host ${hosts}${serial:+, while ${serial} is plugged in}"
     elif [[ -n ${hosts} ]]; then
       crow "left out" "${file##*/}: Host $(printf '%s' "${hosts}" | tr '\n' ' ') all match ${name}; add it to the right one by hand"
     else
@@ -255,8 +277,9 @@ elif ((${#cfg_files[@]})); then
         port=$(ask "A port is a number from 1 to 65535. Port on ${name}" 22)
       done
       port=$((10#${port}))
-      ssh_config_new_block "${work}" "${name}" "${address}" "${user}" "${port}" "${file}" >"${work}.next"
+      ssh_config_new_block "${work}" "${name}" "${address}" "${user}" "${port}" >"${work}.next"
       mv -- "${work}.next" "${work}"
+      name_in "${name}" "${file}"
       where="${user}@${address}"
       ((port == 22)) || where+=":${port}"
       crow "new block" "Host ${name} (${where}) with ${file##*/}"

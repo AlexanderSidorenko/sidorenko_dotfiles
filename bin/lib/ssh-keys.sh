@@ -28,9 +28,27 @@
 #                                      the config with a new block above the
 #                                      dotfiles Include, so it wins over Host *.
 #                                      PORT empty or 22 writes no Port line
+#   ssh_config_add_yk CONFIG HOST SERIAL FILE
+#                                      the config with FILE, the handle of a key
+#                                      on YubiKey SERIAL, in a Match block of its
+#                                      own after the HOST block (below). Fails,
+#                                      printing CONFIG unchanged, when there is
+#                                      no HOST block
 # A block ends at the next Host or Match line, or at the dotfiles Include.
 # Handles of keys on a token (id_*_sk_*, id_*_yk_*) go after the block's other
 # keys, so ssh tries those before asking for a touch.
+#
+# A HANDLE WHOSE TOKEN IS KNOWN gets a block of its own, offered only while
+# that token is plugged in, one block per token, straight after the Host block
+# and after any such blocks already there:
+#   Match originalhost HOST exec "<this repo>/bin/yk-plugged SERIAL"
+#     IdentityFile FILE
+# An sk key signs on its own token alone, and ssh finds that out only after
+# the PIN and the touch, so offering both tokens' handles costs a wasted PIN
+# whenever the other one is plugged in (bin/yk-plugged has the details, and
+# why it is quick). `originalhost` comes first so that ssh runs the exec for
+# this host's connections alone. ssh_config_add_ids is for a handle whose
+# token is not known (no ykman): it goes in the Host block, offered always.
 #
 # YUBIKEY. `ykman fido info` is the only place the PIN state shows, and its
 # wording changed between versions:
@@ -147,6 +165,38 @@ ssh_config_new_block() {
   else
     printf '%s\n' "${block}"
   fi
+}
+
+# The yk-plugged beside this library, by absolute path: ssh runs a Match exec
+# from whatever directory it was started in.
+yk_plugged_cmd() { printf '%s/yk-plugged' "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; }
+
+# Two passes, as in ssh_config_add_ids. The first finds the HOST block and the
+# run of `Match originalhost HOST` blocks straight after it, and the run's last
+# line that is neither blank nor a comment: a comment there belongs to the
+# block below. The second prints the config with the new block after that line.
+ssh_config_add_yk() {
+  local config=$1 host=$2 serial=$3 file=$4
+  awk -v h="${host}" -v f="${file}" \
+    -v m="Match originalhost ${host} exec \"$(yk_plugged_cmd) ${serial}\"" '
+    function opens(line, k) { k = tolower(line); return k ~ /^[[:space:]]*(host|match)[[:space:]]/ || line ~ /^# >>> sidorenko_dotfiles/ }
+    NR == FNR {
+      if (state == 1 || state == 2) {
+        if (opens($0)) state = (tolower($1) == "match" && tolower($2) == "originalhost" && $3 == h) ? 2 : 3
+        if (state != 3 && $0 ~ /[^[:space:]]/ && $0 !~ /^[[:space:]]*#/) {
+          last = FNR
+          if (indent == "" && match($0, /^[[:space:]]+/)) indent = substr($0, 1, RLENGTH)
+        }
+      } else if (state == 0 && tolower($1) == "host" && NF == 2 && $2 == h) {
+        state = 1; last = FNR
+      }
+      next
+    }
+    FNR == 1 && indent == "" { indent = "  " }
+    { print }
+    FNR == last { print m; print indent "IdentityFile " f }
+    END { exit !last }
+  ' "${config}" "${config}"
 }
 
 yk_pin_state() {

@@ -1,0 +1,88 @@
+#!/bin/sh
+# yk-plugged: exit 0 when the YubiKey with this serial is plugged in.
+#
+#   yk-plugged SERIAL
+#
+# For ~/.ssh/config, which offers a destination's YubiKey key only while the
+# token that holds it is plugged in, with one Match block per token after the
+# destination's Host block. ssh-host-setup.sh and ssh-restore-yk write them
+# (bin/lib/ssh-keys.sh, ssh_config_add_yk):
+#
+#   Match originalhost nas exec "/home/me/.sidorenko_dotfiles/bin/yk-plugged 12345678"
+#     IdentityFile /home/me/.ssh/id_ed25519_yk_nas_main
+#
+# WHY. An sk key signs on its own token alone, and ssh cannot tell beforehand:
+# offered the other token's key, it asks for the PIN and a touch and only then
+# fails ("signing failed for ED25519-SK ...: invalid format"), and a host with
+# MaxAuthTries 3 may not let it try the next. So each handle is offered only
+# while its token is plugged in, and none when no token is, which leaves the
+# host's other keys (a TPM key) to go ahead without a prompt.
+#
+# FAST, because ssh runs it on every connection to such a host, git's
+# included, once per token. `ykman list --serials` takes about 0.6 s, so its
+# answer is kept in $XDG_RUNTIME_DIR/yk-plugged, keyed on the Yubico devices
+# the kernel lists under /sys/bus/usb/devices: port, bus and device number.
+# Plugging a token in or out gives it a new device number, so the key changes
+# and ykman runs again. An answer is kept only when it has a serial for every
+# Yubico device, so a token ykman could not read this time is asked again the
+# next. No Yubico device at all is a no without running ykman. Without sysfs
+# (macOS) or a runtime directory, ykman runs every time.
+#
+# No ykman is a no for every serial.
+set -u
+
+want=${1:-}
+case ${want} in
+'' | *[!0-9]*)
+  echo "usage: yk-plugged SERIAL (the token's serial, digits only)" >&2
+  exit 2
+  ;;
+esac
+
+# The cache key: one word per Yubico USB device. `read`, not cat, because this
+# runs on every connection and a fork per file adds up.
+key='' n=0
+if [ -d /sys/bus/usb/devices ]; then
+  for d in /sys/bus/usb/devices/*; do
+    [ -r "$d/idVendor" ] || continue
+    read -r vendor <"$d/idVendor" || continue
+    [ "$vendor" = 1050 ] || continue # Yubico
+    read -r bus <"$d/busnum" || bus=-
+    read -r dev <"$d/devnum" || dev=-
+    key="${key} ${d##*/}:${bus}:${dev}"
+    n=$((n + 1))
+  done
+  [ "$n" -gt 0 ] || exit 1
+fi
+
+cache=''
+if [ -n "$key" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ] && [ -w "$XDG_RUNTIME_DIR" ]; then
+  cache=$XDG_RUNTIME_DIR/yk-plugged
+fi
+
+# has SERIAL...: is the wanted serial among them.
+has() {
+  for s in "$@"; do
+    [ "$s" = "$want" ] && return 0
+  done
+  return 1
+}
+
+if [ -n "$cache" ] && [ -r "$cache" ]; then
+  if { IFS= read -r k && IFS= read -r serials; } <"$cache" && [ "$k" = "$key" ]; then
+    # shellcheck disable=SC2086 # one word per serial, on purpose
+    has $serials
+    exit
+  fi
+fi
+
+serials=$(ykman list --serials 2>/dev/null | tr '\n' ' ')
+if [ -n "$cache" ]; then
+  # shellcheck disable=SC2086
+  set -- $serials
+  if [ "$#" -ge "$n" ]; then
+    printf '%s\n%s\n' "$key" "$serials" >"$cache.$$" && mv -f "$cache.$$" "$cache"
+  fi
+fi
+# shellcheck disable=SC2086
+has $serials

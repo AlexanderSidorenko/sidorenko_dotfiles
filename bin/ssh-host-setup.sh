@@ -28,9 +28,13 @@
 # ~/.ssh/config gets one `Host <name>` block per destination, written above the
 # sidorenko_dotfiles Include so the block wins over its `Host *` defaults. A
 # later run adds an IdentityFile line to the existing block (and IdentitiesOnly
-# yes if it is missing) instead of writing a second block. ssh tries keys the
-# agent holds first, so the TPM key is used without a touch and a YubiKey only
-# when the TPM key is gone or refused.
+# yes if it is missing) instead of writing a second block. A YubiKey's handle
+# goes in a `Match originalhost <name> exec "yk-plugged <serial>"` block of its
+# own after the Host block, so it is offered only while its token is plugged
+# in (bin/yk-plugged); without ykman the serial is unknown, and the handle goes
+# in the Host block instead. ssh tries the Host block's keys first, so the TPM
+# key is used without a touch and a YubiKey only when the TPM key is gone or
+# refused.
 #
 # INSTALLING happens over ssh, logging in with a password or with a key that
 # already works, and is idempotent: a key already in authorized_keys is not
@@ -189,6 +193,7 @@ new_idfiles=() # the path the config's IdentityFile names
 new_pubs=()    # the public key file
 new_kinds=()   # tpm | yubikey | file
 new_opts=()    # authorized_keys options for the line, if any
+new_serials=() # the YubiKey that holds it; empty for other kinds, or unknown
 
 case "${kind}" in
 tpm)
@@ -220,6 +225,7 @@ tpm)
   new_pubs+=("${key_path}.pub")
   new_kinds+=(tpm)
   new_opts+=("")
+  new_serials+=("")
   ;;
 
 yubikey)
@@ -283,6 +289,7 @@ yubikey)
     new_pubs+=("${key_path}.pub")
     new_kinds+=(yubikey)
     new_opts+=("verify-required")
+    new_serials+=("${serial/#unknown/}")
     [[ "${serial}" != unknown ]] && done_serials+="${serial} "
 
     another="$(ask "Enrol another YubiKey for ${friendly_name}? (y/n)" n)"
@@ -309,6 +316,7 @@ file)
   new_pubs+=("${key_path}.pub")
   new_kinds+=(file)
   new_opts+=("")
+  new_serials+=("")
   ;;
 esac
 
@@ -324,14 +332,28 @@ done
 # --- ~/.ssh/config ----------------------------------------------------------
 
 tmp_config="$(mktemp)"
-trap 'rm -f "${tmp_config}"' EXIT
+trap 'rm -f "${tmp_config}" "${tmp_config}.next"' EXIT
 
+# A handle whose YubiKey is known goes in a Match block of its own (header);
+# everything else in the Host block. `${a[@]+...}`: bash 3.2 calls an empty
+# array unbound under set -u.
+in_block=()
+for i in "${!new_idfiles[@]}"; do
+  [[ -n "${new_serials[$i]}" ]] || in_block+=("${new_idfiles[$i]}")
+done
 if ((block_existed)); then
-  ssh_config_add_ids "${config_path}" "${friendly_name}" "${new_idfiles[@]}" >"${tmp_config}"
+  ssh_config_add_ids "${config_path}" "${friendly_name}" ${in_block[@]+"${in_block[@]}"} >"${tmp_config}"
 else
   ssh_config_new_block "${config_path}" "${friendly_name}" "${address_line%% *}" "${username}" "" \
-    "${new_idfiles[@]}" >"${tmp_config}"
+    ${in_block[@]+"${in_block[@]}"} >"${tmp_config}"
 fi
+for i in "${!new_idfiles[@]}"; do
+  [[ -n "${new_serials[$i]}" ]] || continue
+  ssh_config_names "${tmp_config}" "${new_idfiles[$i]}" && continue
+  ssh_config_add_yk "${tmp_config}" "${friendly_name}" "${new_serials[$i]}" "${new_idfiles[$i]}" >"${tmp_config}.next" ||
+    die "No Host block for ${friendly_name} to put a YubiKey's Match block after."
+  mv -- "${tmp_config}.next" "${tmp_config}"
+done
 
 green "Proposed ssh config diff:"
 if [[ -f "${config_path}" ]]; then
