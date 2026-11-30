@@ -78,12 +78,14 @@ if [[ -z ${DBUS_SESSION_BUS_ADDRESS:-} ]]; then
 fi
 
 # On NixOS, make every installed package's schemas visible first: the user
-# unit this runs as sees only GNOME's own. ./manifest-lib.sh says why.
-if (( NIXOS )); then
-  # shellcheck source=./manifest-lib.sh
-  . "${HERE}/manifest-lib.sh"
-  gsettings_nixos_schema_dirs
-fi
+# unit this runs as sees only GNOME's own. On every platform, the schemas
+# GNOME Shell extensions carry inside their own directories too, so their
+# rows (Astra Monitor's panel) apply like any other. ./manifest-lib.sh says
+# why for both.
+# shellcheck source=./manifest-lib.sh
+. "${HERE}/manifest-lib.sh"
+(( NIXOS )) && gsettings_nixos_schema_dirs
+gsettings_extension_schema_dirs
 
 if ! gsettings list-schemas >/dev/null 2>&1; then
   log "gsettings schemas unavailable — skipping."

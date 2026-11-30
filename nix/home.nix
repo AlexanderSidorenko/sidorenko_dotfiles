@@ -94,6 +94,11 @@ let
     ln -s ${pkgs.gtk4}/share/gsettings-schemas/${pkgs.gtk4.name} $out/share/gsettings-schemas/
   '';
 
+  # The memory monitor in the top bar (../manifests/gsettings.txt, Astra
+  # Monitor). Its schema stays inside the extension's directory, where
+  # gsettings_extension_schema_dirs finds it for the gsettings unit below.
+  astraMonitor = pkgs.gnomeExtensions.astra-monitor;
+
 in
 {
   options.sidorenkoDotfiles = {
@@ -194,7 +199,24 @@ in
       ])
       # Whatever `managePackages` says: it belongs to the gsettings layer, not
       # to packages.txt. See `gtk4Schemas` above.
-      ++ lib.optional (cfg.gui && cfg.manageGnomeSettings) gtk4Schemas;
+      ++ lib.optional (cfg.gui && cfg.manageGnomeSettings) gtk4Schemas
+      # Astra Monitor, the memory plot in the top bar, for the same reason:
+      # its panel settings are rows in ../manifests/gsettings.txt, which also
+      # says why this extension. install.sh fetches it from
+      # extensions.gnome.org; here it is nixpkgs' build of the same one.
+      ++ lib.optional (cfg.gui && cfg.manageGnomeSettings) astraMonitor;
+
+    # ...and switched on. enabled-extensions is a LIST, and home-manager joins
+    # the lists every module gives it, so a consumer that enables extensions
+    # of its own declares the same key beside this one rather than instead of
+    # it. Rewritten at every activation: an extension switched off in the
+    # Extensions app comes back at the next one. disable-user-extensions is
+    # GNOME's global switch for every extension not shipped with the Shell;
+    # install.sh clears it too.
+    dconf.settings."org/gnome/shell" = lib.mkIf (cfg.gui && cfg.manageGnomeSettings) {
+      enabled-extensions = [ astraMonitor.extensionUuid ];
+      disable-user-extensions = false;
+    };
 
     # Left on regardless of `managePackages`: with the font installed
     # system-wide through ./nixos.nix this is what makes the user's fontconfig
