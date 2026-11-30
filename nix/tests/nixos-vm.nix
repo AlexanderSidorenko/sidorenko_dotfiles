@@ -438,9 +438,10 @@ pkgs.testers.runNixOSTest {
         #
         # Astra Monitor's keys likewise: its schema is inside the extension's
         # own directory, which nothing puts on gsettings' path but
-        # gsettings_extension_schema_dirs.
+        # gsettings_extension_schema_dirs. And the clock, which is an ordinary
+        # key, so that the row added for it is known to be read at all.
         for item in ("FileChooser show-hidden", "preferences default-folder-viewer",
-                     "astra-monitor memory-header-graph\t"):
+                     "astra-monitor memory-header-graph\t", "interface clock-show-seconds"):
             assert any(r.startswith("PASS\tgsettings\t" + item) for r in rows), (
                 f"gsettings row '{item}' did not PASS; its row: "
                 + str([r for r in rows if item in r])

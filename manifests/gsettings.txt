@@ -109,6 +109,8 @@ org.gnome.shell.extensions.dash-to-dock isolate-workspaces        true
 org.gnome.desktop.interface          enable-animations            false
 org.gnome.desktop.interface          color-scheme                 'prefer-dark'
 org.gnome.desktop.interface          show-battery-percentage      true
+# Seconds in the top bar's clock.
+org.gnome.desktop.interface          clock-show-seconds           true
 org.gnome.shell.extensions.tiling-assistant active-window-hint-color 'rgb(211,70,21)'
 
 # --- Astra Monitor: memory, and only memory, in the top bar ----------------
