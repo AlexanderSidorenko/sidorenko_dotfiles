@@ -713,10 +713,12 @@ apply_dotfile_links() {
 
 # --- GNOME Shell extension: Astra Monitor (memory history plot in the top bar) ---
 #
-# https://extensions.gnome.org/extension/6682/astra-monitor/
-# Chosen over the alternatives because it is the only one that draws a real
-# history plot in the panel itself (rather than only in its dropdown), it is the
-# only one that surfaces zswap, and it needs no dependencies and no root.
+# https://extensions.gnome.org/extension/6682/astra-monitor/ — why this one is
+# in manifests/gsettings.txt, beside its panel settings. Those are rows there
+# like every other GNOME key, applied by apply-gsettings.sh, which finds the
+# schema inside the extension's own directory; so this installs and enables
+# it, and maybe_configure_gnome, which runs after it, configures it. On NixOS
+# nix/home.nix installs it instead.
 MEMORY_MONITOR_UUID="monitor@astraext.github.io"
 MEMORY_MONITOR_EGO_ID=6682
 
@@ -747,41 +749,12 @@ enable_gnome_extension() {
   gsettings set org.gnome.shell disable-user-extensions false
 }
 
-# Panel config, memory only. Uses dconf rather than gsettings_set because an
-# extensions.gnome.org schema is not in the default schema lookup path; dconf
-# writes also work before the extension has ever been loaded.
-configure_memory_monitor() {
-  local d="/org/gnome/shell/extensions/astra-monitor"
-
-  if ! command -v dconf &>/dev/null; then
-    warn "dconf not found; leaving Astra Monitor at its defaults."
-    return 0
-  fi
-
-  # memory-header-graph defaults to false, so without this there is no plot.
-  dconf write "${d}/memory-header-show" true
-  dconf write "${d}/memory-header-graph" true
-  dconf write "${d}/memory-header-graph-width" 80
-  dconf write "${d}/memory-header-graph-breakdown" true
-  dconf write "${d}/memory-header-percentage" true
-  dconf write "${d}/memory-header-bars" false
-  dconf write "${d}/memory-update" 2.0
-
-  # Keep the panel to memory alone. GPU stats in particular stay off: enabling
-  # them is a known cause of periodic desktop hiccups.
-  dconf write "${d}/processor-header-show" false
-  dconf write "${d}/storage-header-show" false
-  dconf write "${d}/network-header-show" false
-  dconf write "${d}/gpu-header-show" false
-}
-
 install_memory_monitor() {
   local uuid="$MEMORY_MONITOR_UUID"
 
   if [[ -d "${HOME}/.local/share/gnome-shell/extensions/${uuid}" ]]; then
-    log "Astra Monitor already installed; refreshing settings."
+    log "Astra Monitor already installed."
     enable_gnome_extension "$uuid"
-    configure_memory_monitor
     return 0
   fi
 
@@ -818,7 +791,6 @@ print(entry["pk"] if entry else "")' "$shell_major" 2>/dev/null || true)"
     if gnome-extensions install --force "$zip"; then
       log "Installed $(name "$uuid")."
       enable_gnome_extension "$uuid"
-      configure_memory_monitor
     else
       warn "gnome-extensions install failed for Astra Monitor."
       note_failure "GNOME extension (Astra Monitor)"
@@ -1071,8 +1043,10 @@ main() {
   make_keyboard_snappy   # macOS only; Linux key repeat is in gsettings.txt
 
   if has_gui; then
-    maybe_configure_gnome
+    # The extension first, so that its schema is there when the GNOME
+    # preferences, its panel settings among them, are applied.
     maybe_install_memory_monitor
+    maybe_configure_gnome
   else
     log "Skipping GNOME tweaks (headless)"
   fi

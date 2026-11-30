@@ -435,7 +435,12 @@ pkgs.testers.runNixOSTest {
         # manager cannot see on NixOS: both must be in scope AND applied.
         # A SKIP for either passes every assertion above, which is how a
         # schema the unit cannot see goes unnoticed.
-        for item in ("FileChooser show-hidden", "preferences default-folder-viewer"):
+        #
+        # Astra Monitor's keys likewise: its schema is inside the extension's
+        # own directory, which nothing puts on gsettings' path but
+        # gsettings_extension_schema_dirs.
+        for item in ("FileChooser show-hidden", "preferences default-folder-viewer",
+                     "astra-monitor memory-header-graph\t"):
             assert any(r.startswith("PASS\tgsettings\t" + item) for r in rows), (
                 f"gsettings row '{item}' did not PASS; its row: "
                 + str([r for r in rows if item in r])

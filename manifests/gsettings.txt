@@ -111,6 +111,30 @@ org.gnome.desktop.interface          color-scheme                 'prefer-dark'
 org.gnome.desktop.interface          show-battery-percentage      true
 org.gnome.shell.extensions.tiling-assistant active-window-hint-color 'rgb(211,70,21)'
 
+# --- Astra Monitor: memory, and only memory, in the top bar ----------------
+# https://extensions.gnome.org/extension/6682/astra-monitor/ — chosen because
+# it is the only monitor that draws a real history plot in the panel itself
+# (not only in its dropdown), the only one that shows zswap, and it needs no
+# dependencies and no root. Installed by ../nix/home.nix on NixOS and by
+# install.sh from extensions.gnome.org elsewhere; its keys are here like any
+# other, and apply wherever its schema is (./manifest-lib.sh,
+# gsettings_extension_schema_dirs). Absent extension, skipped rows.
+#
+# memory-header-graph defaults to false, so without it there is no plot.
+org.gnome.shell.extensions.astra-monitor memory-header-show            true
+org.gnome.shell.extensions.astra-monitor memory-header-graph           true
+org.gnome.shell.extensions.astra-monitor memory-header-graph-width     80
+org.gnome.shell.extensions.astra-monitor memory-header-graph-breakdown true
+org.gnome.shell.extensions.astra-monitor memory-header-percentage      true
+org.gnome.shell.extensions.astra-monitor memory-header-bars            false
+org.gnome.shell.extensions.astra-monitor memory-update                 2.0
+# The rest of the panel off. GPU stats in particular stay off: enabling them
+# is a known cause of periodic desktop hiccups.
+org.gnome.shell.extensions.astra-monitor processor-header-show         false
+org.gnome.shell.extensions.astra-monitor storage-header-show           false
+org.gnome.shell.extensions.astra-monitor network-header-show           false
+org.gnome.shell.extensions.astra-monitor gpu-header-show               false
+
 # --- Power ------------------------------------------------------------------
 # idle-delay / sleep-inactive-* are tagged no-nixos because the consuming host's no-sleep.nix
 # owns them on this host, and there it is not a preference — the drive sits in

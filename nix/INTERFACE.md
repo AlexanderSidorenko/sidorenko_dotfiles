@@ -70,6 +70,14 @@ working tree, which would be a local privilege escalation. See `nix/nixos.nix`.
 | `managePackages` | bool, default true | Whether packages.txt goes into this user's profile. Set false when `nixosModules.default` installs it system-wide instead. |
 | `sourceRev` | str | The rev the consumer pinned, so activation can warn when the live tree has moved past it. |
 
+With `gui` and `manageGnomeSettings` both on, the home-manager module also
+installs the Astra Monitor GNOME Shell extension (`manifests/gsettings.txt`
+holds its panel settings) and sets two keys under `dconf.settings."org/gnome/shell"`:
+`enabled-extensions`, which home-manager **merges** across modules, so a
+consumer enables extensions of its own by declaring the same key beside it;
+and `disable-user-extensions = false`, which a consumer must not set to true
+unless it means to switch every extension off.
+
 ### NixOS module options — `sidorenkoDotfiles.*`
 
 | Option | Type | Why a consumer needs it |

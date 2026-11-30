@@ -2,7 +2,7 @@
 # Shared parser for the manifests in this directory.
 #
 # Sourced by:
-#   ./apply-gsettings.sh                     — gsettings_nixos_schema_dirs only
+#   ./apply-gsettings.sh                     — the two gsettings_*_schema_dirs only
 #   ./validate.sh                            — checks the manifests
 #   ./apply-links.sh                         — applies links.txt
 #   ./verify-applied.sh                      — measures what the appliers did
@@ -193,4 +193,36 @@ gsettings_nixos_schema_dirs() {
   done
   [[ -n $extra ]] || return 0
   export XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:${extra}"
+}
+
+# gsettings_extension_schema_dirs
+#
+# Extends GSETTINGS_SCHEMA_DIR, in place, with the schema directory of every
+# installed GNOME Shell extension, so gsettings.txt can set an extension's keys
+# by schema like any other key (Astra Monitor's panel, for one). Called by
+# ./apply-gsettings.sh and ./verify-applied.sh on every platform, before either
+# asks `gsettings` anything.
+#
+# WHY IT IS NEEDED. An extension ships its schema compiled inside its own
+# directory, <datadir>/gnome-shell/extensions/<uuid>/schemas/, and GNOME Shell
+# loads it from there itself; nothing puts it on gsettings' search path, so to
+# the `gsettings` command the schema does not exist. GSETTINGS_SCHEMA_DIR takes
+# a colon-separated list and is searched IN ADDITION to the XDG data dirs.
+#
+# The places an extension can be: the NixOS system and per-user profiles, a Nix
+# profile, the user's own data dir (where `gnome-extensions install` puts one
+# from extensions.gnome.org), and the system's. A directory without a compiled
+# schema is skipped. Appended, so whatever the caller already set wins.
+gsettings_extension_schema_dirs() {
+  local d extra=""
+  for d in /run/current-system/sw/share/gnome-shell/extensions/*/schemas \
+           "/etc/profiles/per-user/${USER:-$(id -un)}/share/gnome-shell/extensions"/*/schemas \
+           "${HOME:-/nonexistent}/.nix-profile/share/gnome-shell/extensions"/*/schemas \
+           "${XDG_DATA_HOME:-${HOME:-/nonexistent}/.local/share}/gnome-shell/extensions"/*/schemas \
+           /usr/local/share/gnome-shell/extensions/*/schemas \
+           /usr/share/gnome-shell/extensions/*/schemas; do
+    [[ -f $d/gschemas.compiled ]] && extra+="${extra:+:}${d}"
+  done
+  [[ -n $extra ]] || return 0
+  export GSETTINGS_SCHEMA_DIR="${GSETTINGS_SCHEMA_DIR:+${GSETTINGS_SCHEMA_DIR}:}${extra}"
 }

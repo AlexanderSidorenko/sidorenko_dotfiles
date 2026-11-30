@@ -536,6 +536,7 @@ if ! skipped_cat gsettings; then
     # The same schema search the applier uses, so the two cannot disagree
     # about whether a row is in scope (./manifest-lib.sh).
     (( NIXOS )) && gsettings_nixos_schema_dirs
+    gsettings_extension_schema_dirs
     declare -A HAVE=()
     while IFS= read -r s; do HAVE["$s"]=1; done < <(gsettings list-schemas 2>/dev/null)
 

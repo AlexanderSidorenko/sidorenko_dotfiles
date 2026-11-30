@@ -47,6 +47,8 @@ let
           fonts = lib.mkOption { type = lib.types.attrs; default = { }; };
           systemd = lib.mkOption { type = lib.types.attrs; default = { }; };
           xdg = lib.mkOption { type = lib.types.attrs; default = { }; };
+          # Astra Monitor's enabled-extensions entry (../home.nix).
+          dconf = lib.mkOption { type = lib.types.attrs; default = { }; };
         };
         config = {
           home = { homeDirectory = "/home/contract"; username = "contract"; };
