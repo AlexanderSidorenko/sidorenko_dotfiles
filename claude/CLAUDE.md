@@ -64,6 +64,16 @@ The **clip skill** has the full procedure plus destination-aware formatting
 (slack, confluence, jira, plain) — use it whenever copying for a named
 destination.
 
+## Conversation topic and turn state
+
+My Claude conversations run side by side, as tmux tabs and as a list in the
+Claude app, and I tell them apart by a short topic. Once it is clear what this
+conversation is about, run `cc-session topic <1-3 words>` (dotfiles `bin/`), in
+my shorthand: lowercase, like `deadhand prod` or `tmux restore`. Run it again
+when the work moves to a different thread, not for a detour. When it says I set
+the topic myself, leave it. Subagents and forks don't; the conversation that
+talks to me does.
+
 ## Machine-local instructions
 
 Imported if present on this machine (a missing import is silently skipped):

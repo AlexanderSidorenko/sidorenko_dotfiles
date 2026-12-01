@@ -15,5 +15,31 @@
     "claude-opus-5-5": {
       "effortLevel": "xhigh"
     }
+  },
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "\"$HOME/.sidorenko_dotfiles/bin/cc-session\" hook", "timeout": 10 }] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "\"$HOME/.sidorenko_dotfiles/bin/cc-session\" hook", "timeout": 10 }] }
+    ],
+    "PreToolUse": [
+      { "matcher": "AskUserQuestion", "hooks": [{ "type": "command", "command": "\"$HOME/.sidorenko_dotfiles/bin/cc-session\" hook", "timeout": 10 }] }
+    ],
+    "PostToolUse": [
+      { "hooks": [{ "type": "command", "command": "\"$HOME/.sidorenko_dotfiles/bin/cc-session\" hook working", "timeout": 5 }] }
+    ],
+    "Notification": [
+      { "matcher": "permission_prompt|worker_permission_prompt", "hooks": [{ "type": "command", "command": "\"$HOME/.sidorenko_dotfiles/bin/cc-session\" hook", "timeout": 10 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "\"$HOME/.sidorenko_dotfiles/bin/cc-session\" hook", "timeout": 10 }] }
+    ],
+    "StopFailure": [
+      { "hooks": [{ "type": "command", "command": "\"$HOME/.sidorenko_dotfiles/bin/cc-session\" hook", "timeout": 10 }] }
+    ],
+    "SessionEnd": [
+      { "hooks": [{ "type": "command", "command": "\"$HOME/.sidorenko_dotfiles/bin/cc-session\" hook", "timeout": 10 }] }
+    ]
   }
 }
