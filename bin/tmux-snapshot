@@ -28,11 +28,17 @@
 #     pane_current_path and pane_current_command; passing -n would pin the name
 #     and switch automatic renaming off for that window.
 #
-# Claude panes are relaunched with --resume, added if the captured command lacks
-# it, so a pane always comes back as a resume rather than silently starting a new
-# conversation. Any explicit session id is dropped: the picker scoped to the
-# window's directory is right, a pinned id goes stale as soon as you start a new
-# conversation, and two windows here share one directory anyway.
+# Claude panes are relaunched with --resume <id> for the conversation the pane
+# was showing, so each comes straight back with no picker. The id cannot come
+# from the captured argv — it goes stale the moment /clear starts a new
+# conversation — so cc-session's SessionStart hook stamps every pane with its
+# live id (@claude_session_id) and schedules a capture whenever it changes.
+# --name is dropped on that path: the conversation already carries its title,
+# and --name would reset it to the bare launch name. A pane stamped with an id
+# that has no transcript yet (never sent a message) gets a fresh start under its
+# --name, since --resume <id> fails there; one with no stamp at all (started
+# before the hook, or on a machine without it) falls back to the --resume picker
+# scoped to its directory. See claude_resume_cmd.
 #
 # Every other program is NOT re-executed. The restore types it into the pane and
 # stops there, leaving it in the shell's line editor: press Enter to run it,
@@ -201,29 +207,65 @@ pane_foreground_argv() {
   tr '\0' '\n' < /proc/"$tpgid"/cmdline
 }
 
-# Rebuild a claude invocation so it resumes. Reads argv on stdin, prints one
-# shell-quoted command line.
+# The transcript Claude keeps for a conversation id, or nothing when it has
+# none: a Claude that was never sent a message has an id but no file yet.
+claude_transcript() {
+  local f
+  [[ "$1" =~ ^[A-Za-z0-9-]+$ ]] || return 0
+  for f in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$1".jsonl; do
+    if [[ -f "$f" ]]; then
+      printf '%s' "$f"
+      return 0
+    fi
+  done
+}
+
+# Rebuild a claude invocation for the restore. Reads argv on stdin, prints one
+# shell-quoted command line. $1 is the conversation id the pane was stamped
+# with, empty when it has none:
+#
+#   id with a transcript  --resume <id>, and no --name (it would reset the title)
+#   id, no transcript     no resume at all: a fresh start under the same --name
+#   no id                 --resume with no value: the picker for the directory
+#
+# Whatever already picked a conversation in argv is dropped first, so exactly
+# one of the three applies.
 claude_resume_cmd() {
+  local sid=$1 mode
   local -a argv=() out=()
-  local a i n tok next have_resume=""
+  local a i n tok next
   while IFS= read -r a; do argv+=("$a"); done
+
+  if [[ -z "$sid" ]]; then
+    mode=picker
+  elif [[ -n "$(claude_transcript "$sid")" ]]; then
+    mode=id
+  else
+    mode=fresh
+  fi
 
   i=0
   n=${#argv[@]}
   while [[ $i -lt $n ]]; do
     tok=${argv[$i]}
+    next=${argv[$((i + 1))]:-}
     case "$tok" in
     --resume | -r)
-      have_resume=1
-      out+=("--resume")
-      # Drop an explicit session id, but only a bare one — the next token being
-      # another flag means --resume was already in its picker form.
-      next=${argv[$((i + 1))]:-}
+      # Its value is optional: only a next token that is not a flag is an id.
       [[ -n "$next" && "$next" != -* ]] && i=$((i + 1))
       ;;
-    --resume=* | -r=*)
-      have_resume=1
-      out+=("--resume")
+    --session-id)
+      i=$((i + 1))
+      ;;
+    --resume=* | -r=* | --session-id=* | --continue | -c | --fork-session) ;;
+    --name | -n)
+      if [[ $((i + 1)) -lt $n ]]; then
+        [[ "$mode" == id ]] || out+=("$tok" "$next")
+        i=$((i + 1))
+      fi
+      ;;
+    --name=* | -n=*)
+      [[ "$mode" == id ]] || out+=("$tok")
       ;;
     *)
       out+=("$tok")
@@ -232,7 +274,10 @@ claude_resume_cmd() {
     i=$((i + 1))
   done
 
-  [[ -n "$have_resume" ]] || out+=("--resume")
+  case "$mode" in
+  id) out+=("--resume" "$sid") ;;
+  picker) out+=("--resume") ;;
+  esac
 
   local line=""
   for a in "${out[@]}"; do line+="${line:+ }$(shq_min "$a")"; done
@@ -242,8 +287,10 @@ claude_resume_cmd() {
 # ---------------------------------------------------------------------------
 # collect
 # ---------------------------------------------------------------------------
+# The conversation id is printed as "-" when the pane has none: read splits on
+# tabs as whitespace, so an empty field would vanish and shift the path into it.
 PANES=$(tmux list-panes -a -F \
-  '#{session_name}	#{window_index}	#{pane_index}	#{pane_pid}	#{pane_dead}	#{pane_current_path}' 2>/dev/null) || true
+  '#{session_name}	#{window_index}	#{pane_index}	#{pane_pid}	#{pane_dead}	#{?#{@claude_session_id},#{@claude_session_id},-}	#{pane_current_path}' 2>/dev/null) || true
 
 SESSION_COUNT=$(tmux list-sessions -F '#{session_name}' 2>/dev/null | grep -c . || true)
 PANE_COUNT=$(printf '%s\n' "$PANES" | grep -c . || true)
@@ -274,10 +321,10 @@ trap 'rm -f "$GEN"' EXIT
 # GENERATED by tmux-snapshot. Edits here are lost on the next capture; change
 # the generator instead. Regenerate now with:  tmux-snapshot --force
 #
-# Claude windows relaunch with --resume and land on the conversation picker,
-# scoped to that window's directory. Anything else that was running is typed
-# into its pane and left unsent — press Enter to run it, Ctrl-U to discard it.
-# It is never executed for you.
+# Claude panes resume the conversation they were showing, by id; one captured
+# without an id lands on the --resume picker for its directory. Anything else
+# that was running is typed into its pane and left unsent — press Enter to run
+# it, Ctrl-U to discard it. It is never executed for you.
 #
 # Usage:
 #   restore-tmux-sessions.sh              # create, then attach
@@ -404,7 +451,7 @@ finish() {
   [ "${#skipped[@]}" -gt 0 ] && echo "skipped (already existed): ${skipped[*]}"
   [ "$DRY_RUN" -eq 1 ] && exit 0
   echo
-  echo "Claude windows are on the --resume picker; pick the conversation per window."
+  echo "Claude panes resumed their own conversations; any without a recorded id are on the --resume picker."
   echo "Other panes have their old command typed but unsent: Enter runs it, Ctrl-U clears it."
   if [ "$ATTACH" -eq 1 ]; then
     if [ -n "${TMUX:-}" ]; then
@@ -422,7 +469,8 @@ GENTOP
 
   prev_session=""
   prev_window=""
-  while IFS=$'\t' read -r sess win pane pid dead dir; do
+  while IFS=$'\t' read -r sess win pane pid dead sid dir; do
+    [[ "$sid" != "-" ]] || sid=""
     [[ -z "$sess" ]] && continue
 
     if [[ "$sess" != "$prev_session" ]]; then
@@ -451,7 +499,7 @@ GENTOP
     cmd0=$(printf '%s' "$fg_argv" | head -1)
     case "${cmd0##*/}" in
     claude)
-      line=$(printf '%s\n' "$fg_argv" | claude_resume_cmd)
+      line=$(printf '%s\n' "$fg_argv" | claude_resume_cmd "$sid")
       printf 'send_cmd %s %s\n' "$(shq "$target")" "$(shq_line "$line")"
       ;;
     *)
