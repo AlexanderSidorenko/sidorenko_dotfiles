@@ -1,0 +1,296 @@
+#!/usr/bin/env bash
+# cc-session — name each Claude Code conversation by its topic, and show on its
+# tmux tab whose move it is.
+#
+# WHY
+#
+# Several Claude conversations run side by side: as tmux tabs at the desk, and
+# as a list in the Claude app through Remote Control. Their names are numbers
+# ("desktop it_infra 3"), so telling them apart means opening each one and
+# scrolling back to page it in. This gives each a one-to-three-word topic —
+# "deadhand prod" — in both places, and colors each tab by its turn state.
+#
+# NAMES
+#
+# The topic goes in front of the conversation's own title, so one launched as
+# "desktop it_infra 3" becomes "deadhand prod · desktop it_infra 3". Topic first
+# because the app lists conversations by latest activity, not by name, so the
+# front of the title is only there to be read; the launch name stays on as the
+# suffix that keeps titles unique. The tmux window takes the topic as its name
+# through automatic-rename-format in tmux.conf, so the tab reads "deadhand prod".
+#
+# Claude cannot rename its own conversation — /rename is the user's command, not
+# a tool — but a UserPromptSubmit hook may return a sessionTitle, which does the
+# same and reaches the Remote Control list. So the title catches up at the next
+# prompt, while the tab changes at once.
+#
+# Topics are kept per conversation id under XDG_STATE_HOME. /clear starts a new
+# id and therefore an untitled conversation; a resumed one gets its topic back.
+# A topic the user names (--user, the /topic skill) is pinned: Claude's own
+# calls leave it alone, so an automatic rename never undoes a deliberate one.
+#
+# TURN STATE
+#
+# Each Claude tab carries @cc_state, which tmux.conf turns into a color:
+#
+#   ask      red    Claude is held mid-turn by a dialog: AskUserQuestion, or a
+#                   permission prompt
+#   done     green  the turn ended — finished, mostly finished with only a
+#                   background task left running, closing on a follow-up
+#                   question, or cut short by an API error
+#   working  plain  Claude is running; also plain when nothing is set yet
+#
+# Red is kept to the dialogs because only there is Claude frozen until you act.
+# A turn that ends on a question is still a finished turn.
+#
+# RESTORE
+#
+# SessionStart stamps the pane with the live conversation id
+# (@claude_session_id) and schedules a capture, so tmux-snapshot resumes each
+# pane by id instead of through the picker. /clear changes the id without any
+# tmux event, which is why the hook has to trigger that capture itself.
+#
+# Every hook path exits 0 and prints nothing but a sessionTitle reply: exit 2
+# would block the prompt or the stop, and stray stdout on UserPromptSubmit is
+# injected into the conversation as context.
+#
+# Usage:
+#   cc-session topic [--user] [--force] WORDS...   set this conversation's topic
+#   cc-session topic                               print it
+#   cc-session topic --clear                       remove it
+#   cc-session hook [working]                      Claude Code hook entry point
+#
+# Env: CLAUDE_CODE_SESSION_ID and TMUX_PANE (Claude's shell has both),
+# XDG_STATE_HOME
+
+set -euo pipefail
+
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/cc-session"
+SEP=' · '
+TOPIC_MAX=32
+
+die() {
+  printf 'cc-session: %s\n' "$*" >&2
+  exit 1
+}
+
+usage() {
+  sed -n '/^# Usage:/,/^# Env:/{/^# Env:/q;p}' "$0" | sed 's/^# \{0,1\}//'
+}
+
+# A conversation id becomes a file name below, so only accept the shape Claude
+# issues.
+valid_sid() { [[ "$1" =~ ^[A-Za-z0-9-]{8,64}$ ]]; }
+
+in_tmux() {
+  [[ -n "${TMUX:-}" && -n "${TMUX_PANE:-}" ]] && command -v tmux >/dev/null 2>&1
+}
+
+# Window options are set on the window holding this pane: a pane id is a valid
+# target-window. Failures are swallowed — a tab color is never worth an error.
+win_set() { in_tmux && tmux set-option -w -t "$TMUX_PANE" "$1" "$2" 2>/dev/null || true; }
+win_unset() { in_tmux && tmux set-option -wu -t "$TMUX_PANE" "$1" 2>/dev/null || true; }
+
+topic_of() {
+  local f="$STATE_DIR/$1.topic"
+  [[ -f "$f" ]] && head -n1 "$f" || true
+}
+
+# ---------------------------------------------------------------------------
+# topic — run by Claude (or the user) inside the conversation's shell
+# ---------------------------------------------------------------------------
+
+require_sid() {
+  local sid=${CLAUDE_CODE_SESSION_ID:-}
+  [[ -n "$sid" ]] || die "no CLAUDE_CODE_SESSION_ID — run this from Claude Code's shell"
+  valid_sid "$sid" || die "unexpected CLAUDE_CODE_SESSION_ID: $sid"
+  printf '%s' "$sid"
+}
+
+# Squeeze whitespace and refuse anything that would not read as a tab name:
+# the separator itself, tmux format characters, quotes, control characters.
+normalize_topic() {
+  local t
+  t=$(printf '%s' "$*" | tr -s '[:space:]' ' ')
+  t=${t# }
+  t=${t% }
+  [[ -n "$t" ]] || die "empty topic"
+  [[ "$t" != *"·"* ]] || die "a topic cannot contain '·' — it separates the topic from the name"
+  [[ "$t" =~ ^[[:alnum:]\ _./+\&-]+$ ]] \
+    || die "keep a topic to letters, digits, spaces and _ . / + & - : $t"
+  [[ ${#t} -le $TOPIC_MAX ]] || die "topic longer than $TOPIC_MAX characters: $t"
+  printf '%s' "$t"
+}
+
+cmd_topic() {
+  local user="" force="" clear="" sid cur topic
+  local -a words=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+    --user) user=1 ;;
+    --force) force=1 ;;
+    --clear) clear=1 ;;
+    -h | --help) usage; exit 0 ;;
+    --) shift; words+=("$@"); break ;;
+    -*) die "unknown option: $1" ;;
+    *) words+=("$1") ;;
+    esac
+    shift
+  done
+
+  sid=$(require_sid)
+  cur=$(topic_of "$sid")
+
+  if [[ -n "$clear" ]]; then
+    rm -f "$STATE_DIR/$sid.topic" "$STATE_DIR/$sid.pinned"
+    win_unset @cc_topic
+    printf 'topic cleared; the title drops it at the next prompt\n'
+    return 0
+  fi
+
+  if [[ ${#words[@]} -eq 0 ]]; then
+    if [[ -n "$cur" ]]; then
+      printf '%s%s\n' "$cur" "$([[ -f "$STATE_DIR/$sid.pinned" ]] && printf ' (set by the user)')"
+    else
+      printf '(no topic)\n'
+    fi
+    return 0
+  fi
+
+  topic=$(normalize_topic "${words[*]}")
+
+  if [[ -z "$user" && -z "$force" && -f "$STATE_DIR/$sid.pinned" && "$topic" != "$cur" ]]; then
+    printf 'kept "%s": the user set it; only they change it\n' "$cur"
+    return 0
+  fi
+
+  mkdir -p "$STATE_DIR"
+  printf '%s\n' "$topic" >"$STATE_DIR/$sid.topic"
+  if [[ -n "$user" ]]; then
+    : >"$STATE_DIR/$sid.pinned"
+  fi
+  win_set @cc_topic "$topic"
+  printf 'topic: %s (tab now, conversation title at the next prompt)\n' "$topic"
+}
+
+# ---------------------------------------------------------------------------
+# hook — Claude Code calls this with the event as JSON on stdin
+# ---------------------------------------------------------------------------
+
+# Capture the layout once this burst of starts has settled. A restore resumes
+# several panes within a second or two, and tmux-snapshot skips a write that
+# lands within two seconds of the last, so an immediate capture could miss the
+# last pane's id; a delayed one sees them all. Runs inside the tmux server, as
+# its own hooks do, so it finds tmux-snapshot on the server's PATH.
+schedule_snapshot() {
+  in_tmux || return 0
+  tmux run-shell -b 'sleep 3; tmux-snapshot --quiet' 2>/dev/null || true
+}
+
+on_session_start() {
+  local sid=$1 source=$2 topic
+  if in_tmux; then
+    tmux set-option -p -t "$TMUX_PANE" @claude_session_id "$sid" 2>/dev/null || true
+  fi
+  topic=$(topic_of "$sid")
+  if [[ -n "$topic" ]]; then win_set @cc_topic "$topic"; else win_unset @cc_topic; fi
+  # A compaction keeps the id and happens mid-work: nothing to re-stamp.
+  [[ "$source" == compact ]] && return 0
+  win_unset @cc_state
+  schedule_snapshot
+}
+
+# The title is "<topic> · <base>", where base is whatever the title holds after
+# the separator, or all of it when there is none — the --name it was launched
+# with, or the user's own /rename. A conversation with no title at all gets
+# "<host> <dir>" as its base, so the topic never stands alone and is never
+# mistaken for a base next time.
+#
+# A typed "/topic <words>" reaches this hook verbatim before the skill runs, so
+# it is applied (and pinned) here, and the title changes with this very prompt
+# rather than the next. The skill then repeats the same call, which changes
+# nothing, and reports any refusal itself.
+on_prompt() {
+  local sid=$1 title=$2 cwd=$3 prompt=$4 base topic want words
+  win_set @cc_state working
+  if [[ "$prompt" =~ ^/topic[[:space:]]+(.+)$ ]]; then
+    words=${BASH_REMATCH[1]}
+    if [[ "$words" != -* ]] && topic=$(normalize_topic "$words" 2>/dev/null); then
+      printf '%s\n' "$topic" >"$STATE_DIR/$sid.topic"
+      : >"$STATE_DIR/$sid.pinned"
+      win_set @cc_topic "$topic"
+    fi
+  fi
+  base=$title
+  [[ "$title" != *"$SEP"* ]] || base=${title#*"$SEP"}
+  topic=$(topic_of "$sid")
+  if [[ -z "$topic" ]]; then
+    want=$base
+  else
+    [[ -n "$base" ]] || base="$(hostname -s 2>/dev/null || echo host) $(basename "${cwd:-$PWD}")"
+    want="$topic$SEP$base"
+  fi
+  [[ -n "$want" && "$want" != "$title" ]] || return 0
+  jq -cn --arg t "$want" \
+    '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", sessionTitle: $t}}'
+}
+
+# Only tidy up when the pane still shows the conversation that is ending. A
+# /clear or /resume ends one id and starts another in the same pane, and the
+# two hooks may run in either order.
+on_session_end() {
+  local sid=$1 stamped
+  in_tmux || return 0
+  stamped=$(tmux show-options -pqv -t "$TMUX_PANE" @claude_session_id 2>/dev/null || true)
+  [[ "$stamped" == "$sid" ]] || return 0
+  tmux set-option -pu -t "$TMUX_PANE" @claude_session_id 2>/dev/null || true
+  win_unset @cc_topic
+  win_unset @cc_state
+}
+
+cmd_hook() {
+  local input event sid source title cwd prompt
+  # PostToolUse fires on every tool call, so its path reads no JSON at all.
+  if [[ "${1:-}" == working ]]; then
+    cat >/dev/null || true
+    win_set @cc_state working
+    return 0
+  fi
+
+  input=$(cat) || return 0
+  command -v jq >/dev/null 2>&1 || return 0
+  IFS=$'\t' read -r event sid source < <(
+    jq -r '[.hook_event_name // "", .session_id // "", .source // .reason // ""] | @tsv' \
+      <<<"$input" 2>/dev/null
+  ) || return 0
+  valid_sid "$sid" || return 0
+  mkdir -p "$STATE_DIR" 2>/dev/null || return 0
+
+  case "$event" in
+  SessionStart) on_session_start "$sid" "$source" ;;
+  UserPromptSubmit)
+    title=$(jq -r '.session_title // ""' <<<"$input" 2>/dev/null || true)
+    cwd=$(jq -r '.cwd // ""' <<<"$input" 2>/dev/null || true)
+    # Only a /topic prompt is needed whole; anything else is cut short so a long
+    # paste never travels through the shell.
+    prompt=$(jq -r '.prompt // "" | if startswith("/topic") then . else "" end' <<<"$input" 2>/dev/null || true)
+    on_prompt "$sid" "$title" "$cwd" "$prompt"
+    ;;
+  # settings.json narrows these to AskUserQuestion and the permission prompts.
+  PreToolUse | Notification) win_set @cc_state ask ;;
+  Stop | StopFailure) win_set @cc_state 'done' ;;
+  SessionEnd) on_session_end "$sid" ;;
+  esac
+}
+
+case "${1:-}" in
+topic) shift; cmd_topic "$@" ;;
+hook)
+  shift
+  # A hook must never fail Claude's turn: whatever goes wrong, exit 0.
+  cmd_hook "$@" || true
+  exit 0
+  ;;
+-h | --help | "") usage ;;
+*) die "unknown command: $1 (try --help)" ;;
+esac

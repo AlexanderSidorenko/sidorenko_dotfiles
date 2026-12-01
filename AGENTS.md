@@ -44,6 +44,8 @@ ranger/             — ranger file manager config
 claude/             — Claude Code config (settings.json, CLAUDE.md, skills/; symlinked into ~/.claude)
 bin/                — custom scripts (clip, mem, ram-health, ssh-host-setup.sh,
                       ssh-remove-id, ssh-restore-yk, yk-plugged, neovide, tmux-snapshot, tmux-restore,
+                      cc-session (Claude conversation topics, tab state, and the hooks
+                      claude/settings.json runs),
                       sweep-branches, audit-repos, tig-diff, and the PR review helpers:
                       pr-help, pr-prep, pr-draft, pr-diff, pr-threads)
 bin/lib/            — sourced helpers, not executables (meminfo.sh, ssh-keys.sh)
