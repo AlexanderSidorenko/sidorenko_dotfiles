@@ -1,0 +1,296 @@
+#!/usr/bin/env bash
+# Checks for an explain/<scope> branch: every line annotated, nothing but
+# annotations changed, every concept introduced once.
+#
+# The awk programs are single-quoted on purpose: awk, not the shell, expands them.
+# shellcheck disable=SC2016
+set -euo pipefail
+
+MARK='▸'
+
+usage() {
+  cat <<'USAGE'
+explain-check - checks for an explain-repo branch
+
+  explain-check gaps [--max N] PATH...
+      Lists code that no ▸ comment covers. A ▸ comment line covers the next
+      N code lines (default 5) up to the next blank line; a trailing ▸
+      comment covers its own line. Blank lines, the author's own comments,
+      lines of bare punctuation, Python docstrings, shell heredocs and Nix
+      '' strings are not code here. Also lists ▸ comments written in a
+      syntax the file's language does not have, and ▸ comments that break a
+      line continued with a backslash. PATHs are files or directories; only
+      files git tracks are checked.
+
+  explain-check pure BASE
+      Proves the working tree differs from BASE (a commit) only by ▸
+      comments and EXPLAINED.md: strips every ▸ comment line and trailing ▸
+      comment, then compares each changed file with BASE's copy. Lists any
+      other change, which is a code change to undo. A formatter re-padding
+      the space before a trailing ▸ comment is fine.
+
+  explain-check concepts PATH...
+      Prints the concept index: every "▸ Concept: NAME — ..." comment as
+      NAME<TAB>path:line, sorted by name. Lists on stderr a concept
+      introduced twice, comparing names without case, backticks or a
+      plural s.
+
+Each exits 1 when it finds something to fix, 0 when clean.
+Run from inside the repository being explained, calling this script by
+its absolute path.
+USAGE
+}
+
+die() {
+  printf 'explain-check: %s\n' "$*" >&2
+  exit 2
+}
+
+# The comment leaders a ▸ comment may use in a file's language, as an ERE
+# alternation: its line comment, or its block comment's opener.
+leaders_for() {
+  local base="${1##*/}" ext=""
+  [[ "$base" == *.* ]] && ext="$(printf '%s' "${base##*.}" | tr '[:upper:]' '[:lower:]')"
+  case "$base" in
+  Makefile | makefile | GNUmakefile | Dockerfile | Containerfile | Justfile | justfile | CMakeLists.txt | .gitignore | .envrc)
+    echo '#'
+    return
+    ;;
+  esac
+  case "$ext" in
+  c | h | cc | cpp | cxx | hpp | hh | rs | go | java | js | mjs | cjs | jsx | ts | tsx | kt | kts | swift | scala | cs | dart | zig | proto | groovy | gradle | glsl | wgsl | sv)
+    echo '//|/\*'
+    ;;
+  sh | bash | zsh | ksh | fish | py | pyi | rb | pl | pm | nix | yaml | yml | toml | r | conf | cfg | tf | hcl | ps1 | ex | exs | jl | nim | cmake | mk | properties | cr | awk | bzl | star | rake | env)
+    echo '#'
+    ;;
+  lua | sql | hs | elm | ada | adb | ads) echo '--' ;;
+  lisp | el | clj | cljs | cljc | edn | scm | rkt | asm | s) echo ';' ;;
+  ini) echo ';|#' ;;
+  tex | sty | cls | erl | hrl) echo '%' ;;
+  css | scss | less) echo '/\*|//' ;;
+  html | htm | xml | svg | vue) echo '<!--' ;;
+  php) echo '//|#|/\*' ;;
+  vim) echo '"' ;;
+  *) echo '//|#' ;;
+  esac
+}
+
+# Data that cannot hold a comment, generated files, and prose.
+uncommentable() {
+  case "${1##*/}" in
+  *.json | *.lock | *.sum | *.min.js | *.min.css | *.md | *.markdown | *.rst | *.txt) return 0 ;;
+  esac
+  return 1
+}
+
+# The text files git tracks under PATHs, EXPLAINED.md aside.
+tracked_files() {
+  git ls-files -z -- "$@" | while IFS= read -r -d '' f; do
+    [[ "$f" == EXPLAINED.md ]] && continue
+    [[ -f "$f" ]] || continue
+    grep -Iq . "$f" 2>/dev/null || continue
+    printf '%s\n' "$f"
+  done
+}
+
+# Runs awk over a file with its language's comment leaders in LEADERS.
+# They go through the environment because -v would read their backslashes
+# as escapes.
+with_leaders() {
+  local f="$1"
+  shift
+  LEADERS="$(leaders_for "$f")" LC_ALL=C awk -v mark="$MARK" -v file="$f" "$@"
+}
+
+gaps() {
+  local max=5
+  if [[ "${1-}" == --max ]]; then
+    [[ "${2-}" =~ ^[1-9][0-9]*$ ]] || die "--max takes a positive number"
+    max="$2"
+    shift 2
+  fi
+  (($# > 0)) || die "gaps needs at least one PATH"
+  local files found=0 f
+  files="$(tracked_files "$@")"
+  [[ -n "$files" ]] || die "no tracked text files under: $*"
+  while IFS= read -r f; do
+    if uncommentable "$f"; then
+      printf '%s: skipped (data, generated or prose): explain it in EXPLAINED.md\n' "$f"
+      continue
+    fi
+    with_leaders "$f" -v max="$max" '
+      BEGIN {
+        leaders = ENVIRON["LEADERS"]
+        # A whole-line comment of the author'\''s: a leader, or the "*" that
+        # continues a block comment.
+        comment = "^[ \t]*(" leaders (leaders ~ /\/\\\*/ ? "|\\*([ \t/]|$)" : "") ")"
+        marked = "^[ \t]*(" leaders ")[ \t]*" mark
+        trailing = "(" leaders ")[ \t]*" mark
+        broken = "\\\\[ \t]+(" leaders ")[ \t]*" mark
+        closing = "^[ \t]*[]});,]*[ \t]*(end|fi|done|esac|else|in)?[ \t]*[[{(;,]*[ \t]*$"
+        cover = 0; gap = 0; problems = 0
+        python = file ~ /\.pyi?$/
+        nix = file ~ /\.nix$/
+        shell = file ~ /\.(sh|bash|zsh|ksh)$/
+        heredoc = ""
+      }
+      function flush() {
+        if (gap > 0) {
+          printf "%s:%d-%d: %d code line%s with no %s comment\n", file, start, last, gap, (gap == 1 ? "" : "s"), mark
+          problems++
+        }
+        gap = 0
+      }
+      function problem(what) {
+        printf "%s:%d: %s\n", file, FNR, what
+        problems++
+      }
+      function count(s, t,   n, i) {
+        n = 0
+        while ((i = index(s, t)) > 0) { n++; s = substr(s, i + length(t)) }
+        return n
+      }
+      FNR == 1 && file !~ /\.[^\/]*$/ && $0 ~ /^#!.*sh/ { shell = 1 }
+      {
+        line = $0
+        continued = previous ~ /\\[ \t]*$/
+        previous = line
+        # Inside a string that spans lines, a comment would join the string.
+        if (heredoc != "") {
+          t = line; sub(/^[ \t]+/, "", t)
+          if (t == heredoc) heredoc = ""
+          next
+        }
+        if (in_string) {
+          if (python && (count(line, "\"\"\"") + count(line, "'\'''\'''\''")) % 2 == 1) in_string = 0
+          else if (nix && count(line, "'\'''\''") % 2 == 1) in_string = 0
+          next
+        }
+        if (line ~ marked) {
+          if (continued) problem(mark " comment breaks the line continued above it")
+          flush(); cover = max; next
+        }
+        if (index(line, mark) && line !~ trailing) {
+          problem(mark " comment in a syntax this language does not have")
+          next
+        }
+        if (line ~ broken) problem(mark " comment after a backslash breaks the continuation")
+        if (line ~ /^[ \t]*$/) { cover = 0; next }
+        if (line ~ comment) next
+        if (line ~ /[A-Za-z0-9_]/ && line !~ closing) {
+          if (line ~ trailing) { flush() }
+          else if (cover > 0) { cover--; flush() }
+          else { if (gap == 0) start = FNR; gap++; last = FNR }
+        }
+        if (python && (count(line, "\"\"\"") + count(line, "'\'''\'''\''")) % 2 == 1) in_string = 1
+        if (nix && count(line, "'\'''\''") % 2 == 1) in_string = 1
+        if (shell && match(line, /<<-?[ \t]*["'\'']?[A-Za-z_][A-Za-z0-9_]*/)) {
+          heredoc = substr(line, RSTART, RLENGTH)
+          sub(/^<<-?[ \t]*["'\'']?/, "", heredoc)
+        }
+      }
+      END {
+        flush()
+        if (problems > 0) exit 1
+      }
+    ' "$f" || found=1
+  done <<<"$files"
+  if ((found)); then
+    return 1
+  fi
+  echo "every code line is covered"
+}
+
+# The file $1 with every ▸ comment in its language's syntax taken out,
+# and a final newline.
+strip() {
+  with_leaders "$1" '
+    BEGIN {
+      marked = "^[ \t]*(" ENVIRON["LEADERS"] ")[ \t]*" mark
+      trailing = "[ \t]*(" ENVIRON["LEADERS"] ")[ \t]*" mark ".*$"
+    }
+    $0 ~ marked { next }
+    { sub(trailing, ""); print }
+  ' "$1"
+}
+
+pure() {
+  (($# == 1)) || die "pure takes one BASE commit"
+  local base="$1" bad=0 status path
+  git rev-parse --verify --quiet "$base^{commit}" >/dev/null || die "not a commit: $base"
+  while IFS=$'\t' read -r status path; do
+    case "$status" in
+    M)
+      if ! diff <(git show "$base:$path" | awk '{ print }') <(strip "$path") >/dev/null; then
+        printf '%s: changed beyond ▸ comments:\n' "$path"
+        diff -u --label "$base:$path" --label "$path, ▸ comments taken out" \
+          <(git show "$base:$path" | awk '{ print }') <(strip "$path") | sed -n '3,40p' || true
+        bad=1
+      fi
+      ;;
+    A) [[ "$path" == EXPLAINED.md ]] || {
+      printf '%s: added\n' "$path"
+      bad=1
+    } ;;
+    *)
+      printf '%s: %s (only ▸ comments and EXPLAINED.md may change)\n' "$path" "$status"
+      bad=1
+      ;;
+    esac
+  done < <(git diff --name-status --no-renames "$base" --)
+  while IFS= read -r path; do
+    [[ "$path" == EXPLAINED.md ]] && continue
+    printf '%s: untracked\n' "$path"
+    bad=1
+  done < <(git ls-files --others --exclude-standard)
+  if ((bad)); then
+    return 1
+  fi
+  echo "only ▸ comments changed since $base"
+}
+
+concepts() {
+  (($# > 0)) || die "concepts needs at least one PATH (the files annotated so far)"
+  local files index dups
+  files="$(tracked_files "$@")"
+  [[ -n "$files" ]] || die "no tracked text files under: $*"
+  index="$(while IFS= read -r f; do
+    LC_ALL=C awk -v file="$f" -v mark="$MARK" '
+      {
+        i = index($0, mark " Concept: ")
+        if (i == 0) next
+        name = substr($0, i + length(mark " Concept: "))
+        sub(/ (—|--) .*$/, "", name)
+        sub(/[ \t]*(\*\/|-->)?[ \t]*$/, "", name)
+        printf "%s\t%s:%d\n", name, file, FNR
+      }
+    ' "$f"
+  done <<<"$files" | LC_ALL=C sort -f -t $'\t' -k1,1 -s)"
+  [[ -n "$index" ]] && printf '%s\n' "$index"
+  dups="$(printf '%s\n' "$index" | LC_ALL=C awk -F '\t' '
+    NF {
+      k = tolower($1); gsub(/`/, "", k); sub(/s$/, "", k)
+      n[k]++; at[k] = at[k] " " $2
+    }
+    END { for (k in n) if (n[k] > 1) printf "introduced %d times: %s:%s\n", n[k], k, at[k] }')"
+  if [[ -n "$dups" ]]; then
+    printf '%s\n' "$dups" >&2
+    return 1
+  fi
+}
+
+case "${1-}" in
+gaps | pure | concepts)
+  cmd="$1"
+  shift
+  "$cmd" "$@"
+  ;;
+-h | --help)
+  usage
+  ;;
+*)
+  usage >&2
+  exit 2
+  ;;
+esac
