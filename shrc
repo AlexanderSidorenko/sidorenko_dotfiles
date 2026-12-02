@@ -184,6 +184,12 @@ if [ -n "$ZSH_VERSION" ]; then
     bindkey "^[[H"    beginning-of-line     # Home (xterm/CSI form; ^[[1~ is the linux/rxvt form)
     bindkey "^[[F"    end-of-line           # End  (xterm/CSI form; ^[[4~ is the linux/rxvt form)
 
+    # Shift+Tab steps backwards through completions. The emacs keymap leaves it
+    # unbound, and the menu-select keymap only exists once complist is loaded.
+    zmodload zsh/complist
+    bindkey "^[[Z" reverse-menu-complete
+    bindkey -M menuselect "^[[Z" reverse-menu-complete
+
     # --- Prompt (Zsh Native) ---
     setopt prompt_subst
     
