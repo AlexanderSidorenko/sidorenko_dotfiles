@@ -6,7 +6,11 @@
 #   ./validate.sh                            — checks the manifests
 #   ./apply-links.sh                         — applies links.txt
 #   ./verify-applied.sh                      — measures what the appliers did
+#
+# Run as a command instead — `bash manifest-lib.sh <function> <args>`, see the
+# end of this file — by the two callers that zsh reaches through shrc:
 #   ~/.sidorenko_dotfiles/nix-packages.sh    — Ubuntu package install
+#   ~/.sidorenko_dotfiles/shrc               — dotfiles_doctor
 #
 # The point of a library rather than three parsers is the same point as the
 # manifests themselves: the FORMAT is also a fact, and a second implementation
@@ -226,3 +230,12 @@ gsettings_extension_schema_dirs() {
   [[ -n $extra ]] || return 0
   export GSETTINGS_SCHEMA_DIR="${GSETTINGS_SCHEMA_DIR:+${GSETTINGS_SCHEMA_DIR}:}${extra}"
 }
+
+# Executed rather than sourced: run the named function. This is how a shell
+# that is not bash uses the parser. shrc is sourced into zsh as well, and zsh
+# runs this file wrong without a single error — under its extended_glob, the
+# `' '#*` in _manifest_strip means "any run of spaces, then anything", which
+# blanks every line, so manifest_packages prints nothing at all.
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+  "$@"
+fi

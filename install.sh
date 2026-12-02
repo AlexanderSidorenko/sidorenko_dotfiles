@@ -974,6 +974,7 @@ install_nix_packages() {
 
   # shellcheck source=nix-packages.sh
   source "${DOTDIR}/nix-packages.sh"
+  nix_packages_load || true
 
   log "The following packages will be installed: $(name "${NIX_PACKAGES[*]}")"
 
