@@ -384,9 +384,9 @@ has_gui() {
   [[ -n "${DISPLAY-}" || -n "${WAYLAND_DISPLAY-}" || "$(uname)" == "Darwin" ]]
 }
 
-# Define nix_install / nix_reinstall (and populate $NIX_PACKAGES) from the
-# canonical package list. Sourced after has_gui so the GUI-only packages get
-# included on Linux desktops.
+# Define nix_install / nix_reinstall, which read the canonical package list
+# when called rather than here. After has_gui, which they use to include the
+# GUI-only packages on Linux desktops.
 __nix_packages_file="${SIDORENKO_DOTFILES:-$HOME/.sidorenko_dotfiles}/nix-packages.sh"
 [[ -r "$__nix_packages_file" ]] && source "$__nix_packages_file"
 unset __nix_packages_file
@@ -402,11 +402,15 @@ dotfiles_doctor() {
   local tools=()
   local __d="${SIDORENKO_DOTFILES:-$HOME/.sidorenko_dotfiles}/manifests"
   if [[ -r "${__d}/manifest-lib.sh" && -r "${__d}/packages.txt" ]]; then
-    . "${__d}/manifest-lib.sh"
     local -a __args=(--platform "$(uname | tr '[:upper:]' '[:lower:]')")
     if has_gui; then __args+=(--gui); else __args+=(--no-gui); fi
     if [[ -e /etc/NIXOS ]]; then __args+=(--nixos); else __args+=(--no-nixos); fi
-    mapfile -t tools < <(manifest_binaries "${__d}/packages.txt" "${__args[@]}")
+    # In a bash child, and read without mapfile: this runs under zsh too
+    # (manifest-lib.sh says why the parser cannot).
+    local __t
+    while IFS= read -r __t; do
+      tools+=("$__t")
+    done < <(bash "${__d}/manifest-lib.sh" manifest_binaries "${__d}/packages.txt" "${__args[@]}")
   fi
 
   if (( ${#tools[@]} == 0 )); then

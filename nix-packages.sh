@@ -9,12 +9,14 @@
 # failed with "git-lfs: command not found" on a machine whose dotfiles claimed
 # to install it. One file, two readers now.
 #
-# Sourced by install.sh and shrc; defines NIX_PACKAGES, nix_install,
-# nix_reinstall. The manifest ships with this repo, so the only way it can be
+# Sourced by install.sh and shrc; defines nix_packages_load, nix_install,
+# nix_reinstall. Sourcing it does NO WORK: shrc sources it on every shell
+# start, where parsing the manifest would cost ~150 ms for a list no shell
+# start uses. NIX_PACKAGES is filled on first use instead — by nix_install and
+# nix_reinstall, or by calling nix_packages_load (install.sh does, to print
+# the list first). The manifest ships with this repo, so the only way it can be
 # missing is an incomplete checkout — in which case NIX_PACKAGES comes out
-# empty and this file stays SILENT, because shrc sources it on every shell
-# start and a warning here would print on every shell. The functions complain
-# when actually called.
+# empty and loading stays SILENT; the functions complain when actually called.
 
 # This file's own directory IS the repo root. Derived from BASH_SOURCE rather
 # than from $DOTDIR/$SIDORENKO_DOTFILES/$HOME, because those are unset in a
@@ -37,14 +39,12 @@ nix_manifest_dir() { printf '%s/manifests' "$(_nixpkg_self_dir)"; }
 # NixOS side applies — minus `no-nixos`, since this path is nix-env on a
 # non-NixOS box and those entries (nix itself, coreutils) are wanted here.
 NIX_PACKAGES=()
-_nix_packages_load() {
+nix_packages_load() {
+  NIX_PACKAGES=()
   local manifest_dir
   manifest_dir="$(nix_manifest_dir)"
   [[ -r "${manifest_dir}/manifest-lib.sh" ]] || return 1
   [[ -r "${manifest_dir}/packages.txt" ]] || return 1
-
-  # shellcheck source=./manifests/manifest-lib.sh
-  . "${manifest_dir}/manifest-lib.sh"
 
   # has_gui is defined by install.sh. In a plain interactive shell it is
   # absent, and we fall back to probing the environment the same way.
@@ -58,12 +58,15 @@ _nix_packages_load() {
   local platform
   platform="$(uname | tr '[:upper:]' '[:lower:]')"
 
-  mapfile -t NIX_PACKAGES < <(
-    manifest_packages "${manifest_dir}/packages.txt" \
-      --platform "$platform" "$gui_flag"
-  )
+  # shrc sources this file into zsh too, so the parser runs in a bash child
+  # (manifest-lib.sh says why) and its output is read with a loop, not mapfile,
+  # which zsh does not have.
+  local pkg
+  while IFS= read -r pkg; do
+    NIX_PACKAGES+=("$pkg")
+  done < <(bash "${manifest_dir}/manifest-lib.sh" manifest_packages \
+             "${manifest_dir}/packages.txt" --platform "$platform" "$gui_flag")
 }
-_nix_packages_load || true
 
 # Tools that are NOT in nixpkgs and are built from a derivation kept in this
 # repo instead. Each entry is a .nix file at the repo root that evaluates to a
@@ -126,6 +129,7 @@ nix_nixpkgs_url() {
 
 # Fail with the real reason rather than "installing 0 packages".
 _nix_packages_ready() {
+  (( ${#NIX_PACKAGES[@]} > 0 )) || nix_packages_load
   if (( ${#NIX_PACKAGES[@]} > 0 )); then
     return 0
   fi
