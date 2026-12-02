@@ -5,7 +5,7 @@ to every project on every machine. Machine-specific instructions do NOT belong
 here — they go in `~/.claude/CLAUDE.machine.md` (untracked), imported at the
 bottom of this file.
 
-## Git: commit and push only on explicit confirmation, unless the repo says otherwise
+## Git: commit only when asked, then push it at once
 
 Before starting work in a repo, fetch the remote(s) and rebase if behind.
 
@@ -14,19 +14,17 @@ reason to commit it, and work I am still giving feedback on is not finished —
 if I am correcting you, the thing is still moving. Leave it in the working tree
 and say it is ready; I will tell you when to commit.
 
-By default do NOT `git push` (or otherwise publish or rewrite remote history)
-unless I explicitly confirm that specific push — no standing permission, no
-pushing "to finish up".
+Push every commit as soon as it is made, to each remote its branch goes to,
+without asking: a commit left unpushed strands the work on one machine. When a
+remote is unreachable, push to the others, say which one failed, and push to it
+once it is back. A repo's or a skill's own instructions may keep a branch local;
+for that branch, they win.
 
-A repo overrides this only by stating its own push policy in its CLAUDE.md or
-AGENTS.md; that statement then wins for that repo. The override has to be an
-explicit policy, not an offhand remark about pushing "automatically" — absent
-one, the default above applies. `sidorenko_dotfiles` has such a policy: anything
-committed there is pushed immediately.
+A push that rewrites remote history (a force-push) still needs my go-ahead for
+that push.
 
-A repo's push policy decides what happens to a commit that exists. It never
-decides whether to make one — "anything committed here is pushed" answers a
-question you may only ask after I have said commit.
+The push rule decides what happens to a commit that exists. It never decides
+whether to make one: commit only after I have said commit.
 
 ## Git: commit by checking out the branch, never with plumbing
 
