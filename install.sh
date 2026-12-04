@@ -826,9 +826,12 @@ maybe_install_memory_monitor() {
 }
 
 install_nvim_plugins() {
-  # Pin plugins to the commits in nvim/lazy-lock.json. Without this, lazy.nvim
-  # auto-installs missing plugins at the latest branch commit and overwrites
-  # the lockfile, defeating reproducibility.
+  # Pin plugins to the commits in nvim/lazy-lock.json. lazy.nvim installs a
+  # missing plugin at the latest branch commit and rewrites the lockfile to
+  # match, and it does so at startup — before a `+Lazy! restore` on the same
+  # command line runs, which then restores to the rewritten file and pins
+  # nothing. So one start installs, the lockfile is put back as it was, and a
+  # second start restores to it.
   if ! command -v nvim &>/dev/null; then
     log "Skipping nvim plugin restore: nvim not installed."
     return 0
@@ -840,7 +843,12 @@ install_nvim_plugins() {
   fi
 
   log "Restoring nvim plugins to lockfile versions (may take a while on first run)..."
-  local output
+  local lock="${DOTDIR}/nvim/lazy-lock.json" saved output
+  saved="$(mktemp)"
+  cp -- "$lock" "$saved"
+  nvim --headless +qa >/dev/null 2>&1 || true
+  cp -- "$saved" "$lock"
+  rm -f -- "$saved"
   if output="$(nvim --headless "+Lazy! restore" +qa 2>&1)"; then
     log "nvim plugin restore complete."
   else
