@@ -149,26 +149,41 @@ _nix_packages_ready() {
   return 1
 }
 
-# Build and install every entry in NIX_LOCAL_DERIVATIONS. Slower than nix-env
-# -iA against the channel, because the source is fetched and compiled locally --
-# a few minutes on a cold store, nothing on a warm one.
+# Build and install every entry in NIX_LOCAL_DERIVATIONS, against the same
+# PINNED nixpkgs as everything else, handed to each file as its `pkgs`. Left to
+# its default, a file imports <nixpkgs>, which on a stock Nix install is
+# whatever nixpkgs-unstable is that day — unpinned, and gitpane 0.13.0 does not
+# build there at all. Slower than the cached packages, because the source is
+# compiled locally: a few minutes on a cold store, nothing on a warm one.
+#
+# Every entry is attempted even after one fails, but any failure fails the
+# call, so nix_install's caller reports it instead of finishing with 0.
 nix_install_local() {
-  local dotdir entry file attr output
+  local dotdir entry file attr output url failed=0
   dotdir="$(nix_dotdir)"
+  if ! url="$(nix_nixpkgs_url)"; then
+    echo "nix_install_local: cannot read the nixpkgs pin from $dotdir/flake.nix;" >&2
+    echo "                   refusing to build against the unpinned channel." >&2
+    return 1
+  fi
 
   for entry in "${NIX_LOCAL_DERIVATIONS[@]}"; do
     file="${entry%% *}"
     attr="${entry##* }"
     if [[ ! -r "$dotdir/$file" ]]; then
       echo "nix_install_local: missing $dotdir/$file — skipping $attr" >&2
+      failed=1
       continue
     fi
     echo "Building $attr from $file (this can take a few minutes)..."
-    if ! output="$(nix-env -f "$dotdir/$file" -i "$attr" 2>&1)"; then
+    if ! output="$(nix-env -f "$dotdir/$file" --arg pkgs "import (fetchTarball \"$url\") { }" \
+                     -i "$attr" 2>&1)"; then
       printf '%s\n' "$output" >&2
       echo "nix_install_local: $attr failed — continuing" >&2
+      failed=1
     fi
   done
+  return "$failed"
 }
 
 # Install/upgrade every package in NIX_PACKAGES via nix-env -iA.
