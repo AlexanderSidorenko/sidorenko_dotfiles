@@ -21,7 +21,12 @@
 # hash to chase; see the cargoLock note below. Releases are frequent (0.10.3 ->
 # 0.13.0 in two weeks), so expect this to need doing.
 #
-#   nix-env -f gitpane.nix -i gitpane      # what nix_install_local runs
+#   nix-env -f gitpane.nix -i gitpane --arg pkgs 'import (fetchTarball "<pin>") { }'
+#
+# is what nix_install_local runs, with the pinned nixpkgs from flake.nix. The
+# <nixpkgs> default below is for a quick manual build only: on a stock Nix
+# install it is the day's nixpkgs-unstable, which this version does not build
+# against.
 { pkgs ? import <nixpkgs> { } }:
 
 let
