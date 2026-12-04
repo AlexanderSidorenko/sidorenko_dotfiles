@@ -21,10 +21,14 @@
 # This file's own directory IS the repo root. Derived from BASH_SOURCE rather
 # than from $DOTDIR/$SIDORENKO_DOTFILES/$HOME, because those are unset in a
 # bare `bash -c '. nix-packages.sh'` and guessing from $HOME then points
-# somewhere that does not exist.
+# somewhere that does not exist. zsh has no BASH_SOURCE, and `dirname ""` is
+# ".", which would make the repo root whatever directory the shell is in — so
+# there it falls back to SIDORENKO_DOTFILES, which the rc block exports.
 _nixpkg_self_dir() {
-  local d
-  d="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || d=""
+  local d=""
+  if [[ -n ${BASH_SOURCE[0]-} ]]; then
+    d="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || d=""
+  fi
   if [[ -n $d ]]; then
     printf '%s' "$d"
   else
