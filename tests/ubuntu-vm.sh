@@ -108,6 +108,18 @@ cleanup() {
   local rc=$?
   if [[ -n ${QEMU_PID:-} ]] && kill -0 "$QEMU_PID" 2>/dev/null; then
     log "shutting the VM down"
+    # Power off from inside before killing qemu. A bare kill is a power cut,
+    # and ext4 has not yet written the data of files from the last ~30s: a
+    # --keep disk then boots with those files empty — every nvim plugin, which
+    # install.sh writes last, so nvim fails to start on the kept machine.
+    if [[ -n ${SSH_OPTS+x} ]]; then
+      in_vm 'sudo systemctl poweroff' >/dev/null 2>&1 || true
+      local _
+      for _ in $(seq 1 60); do
+        kill -0 "$QEMU_PID" 2>/dev/null || break
+        sleep 1
+      done
+    fi
     kill "$QEMU_PID" 2>/dev/null || true
     wait "$QEMU_PID" 2>/dev/null || true
   fi
