@@ -175,6 +175,20 @@ if ! skipped_cat links; then
         fi
         ;;
 
+      seed)
+        # Deliberately NOT compared against the source: a seeded file is
+        # SUPPOSED to diverge, that is what makes it a seed rather than a copy.
+        # What matters is that it exists and is a real file -- a symlink here
+        # means the application has been writing into the checkout.
+        if [[ ! -e $abs_dest ]]; then
+          emit FAIL links "$dest" "missing (seed)"
+        elif [[ -L $abs_dest ]]; then
+          emit FAIL links "$dest" "is a symlink; a seeded config must be a real file"
+        else
+          emit PASS links "$dest" "seeded (real file; machine-local content)"
+        fi
+        ;;
+
       firefox-user-js)
         found=0
         for root in "${TARGET_HOME}/.mozilla/firefox" \
@@ -231,7 +245,7 @@ if ! skipped_cat links; then
   ancestors_ok=1
   while IFS=$'\t' read -r kind _src dest _tags; do
     [[ $dest == - || -z ${dest:-} ]] && continue
-    case "$kind" in link|link-children|copy) ;; *) continue ;; esac
+    case "$kind" in link|link-children|copy|seed) ;; *) continue ;; esac
     parent="$(dirname -- "${TARGET_HOME}/${dest}")"
     bad=""
     # Walk up to $HOME, flagging any symlinked ancestor.

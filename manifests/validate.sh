@@ -105,7 +105,7 @@ else
     [[ -n ${kind:-} ]] || continue
 
     case "$kind" in
-      link|link-children|copy|shell-source|git-include|ssh-include|firefox-user-js) ;;
+      link|link-children|copy|seed|shell-source|git-include|ssh-include|firefox-user-js) ;;
       *) bad "unknown kind '${kind}' (row: ${kind} ${src} ${dest})" ;;
     esac
 

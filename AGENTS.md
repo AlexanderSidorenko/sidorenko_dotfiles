@@ -128,8 +128,10 @@ rev and the working tree have diverged.
 
 **Adding a dotfile** is a row in `links.txt`, not a function here. Pick a kind:
 `link`, `link-children` (per-entry, for live state dirs like `~/.claude`),
-`copy` (for files an app writes to, or that AppArmor blocks via symlink),
-`shell-source`, `git-include`, `ssh-include`, `firefox-user-js`.
+`copy` (for a file that must not be a symlink but is ours to own outright, like
+a font or a snap-read `user.js`), `seed` (copied once, then left alone — for a
+config the app itself writes to), `shell-source`, `git-include`, `ssh-include`,
+`firefox-user-js`.
 
 **install.sh helpers** — `confirm_override` / `rm_path` for the few paths it
 still touches itself, `ensure_shrc_sources_repo` for RC injection. The old
@@ -280,12 +282,23 @@ sh -n bin/yk-plugged && shellcheck bin/yk-plugged   # POSIX sh: ssh_config runs 
   which wipes the profile with `nix-env -e '*'` — puts them back too. `gitpane.nix`
   is the worked example, including how to bump its pinned version.
 - Most configs are symlinked, but a config the **application itself writes to**
-  must be seeded instead: copy it on a machine that has none, then never touch
-  it again (the `gitpane/config.toml` row). Symlinking one turns every in-app
-  preference into a dirty tracked file, and makes machine-specific content —
-  scan roots, private paths — tracked content in a public repo. Per-machine
-  values belong in the live copy only, like `~/.bashrc.local` and
+  must be seeded instead — the `seed` kind: copied on a machine that has none,
+  then never touched again (the `gitpane/config.toml` row). Symlinking one turns
+  every in-app preference into a dirty tracked file, and makes machine-specific
+  content — scan roots, private paths — tracked content in a public repo.
+  Per-machine values belong in the live copy only, like `~/.bashrc.local` and
   `~/.claude/CLAUDE.machine.md`.
+
+  `seed` exists because neither other kind can express this. The manifest
+  refactor replaced the old seed-once `install_gitpane()` with a `link` row,
+  which pointed the live config straight into this checkout — three places here
+  still said it must not be (this note, `gitpane/config.toml`'s own first line,
+  and the deleted function's comment), and none of them is executable. `copy`
+  is not the fix either: it means "make the target match the source", so a live
+  file that has diverged — the whole point — is a conflict on every run, and
+  `--on-conflict replace`, which `install.sh --yes` selects, backs it up and
+  overwrites it. A kind whose contract is "once, then never again" is the only
+  thing that says it.
 - A config consumed by a **snap** must be copied too, for a different reason:
   snapd's `home` interface grants no access to dot-directories in `$HOME`, so a
   symlink into `~/.sidorenko_dotfiles` is denied by AppArmor and the app starts

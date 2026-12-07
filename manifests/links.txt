@@ -18,6 +18,15 @@
 #   link-children   for EACH child of <source>, symlink $HOME/<target>/<child>.
 #                   Deliberately NOT a directory symlink: see the ~/.claude note
 #                   below, this distinction is load-bearing and not cosmetic.
+#   copy            copy <source> to $HOME/<target>, and keep it matching on
+#                   every run. For a file that must not be a symlink but is
+#                   ours to own outright (fonts; a snap-read user.js).
+#   seed            copy <source> to $HOME/<target> ONCE, on a machine that has
+#                   none, then never touch it again. For a config THE
+#                   APPLICATION ITSELF WRITES TO: the live file diverges on
+#                   purpose and holds machine-specific content, so it can be
+#                   neither a link into this public repo nor a `copy` that
+#                   overwrites it back to the template every run.
 #   shell-source    make the login shells source <source>. <target> is a
 #                   comma-separated list of rc files to wire up.
 #   git-include     add an [include] path = <source> stanza to <target>.
@@ -52,7 +61,12 @@ link            nvim                    .config/nvim
 link-children   ranger                  .config/ranger
 link-children   alacritty               .config/alacritty
 link            mc.keymap               .config/mc/mc.keymap
-link            gitpane/config.toml     .config/gitpane/config.toml
+# gitpane writes to its own config: the `t` theme picker saves back to whichever
+# path it loaded, and the scan roots are machine-specific (work checkouts,
+# private absolute paths) in a repo whose master is PUBLIC. So this is a seed,
+# never a link -- see the header of gitpane/config.toml, which says so in its
+# own first line.
+seed            gitpane/config.toml     .config/gitpane/config.toml
 
 # --- Claude ----------------------------------------------------------------
 # NEVER a plain `link` for a directory here. ~/.claude is a LIVE STATE

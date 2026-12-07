@@ -118,7 +118,7 @@ flags are part of the contract:
 Removing a **kind** or a **tag** silently changes what gets applied, because
 rows using it stop matching rather than erroring.
 
-- `links.txt` kinds: `link`, `link-children`, `copy`, `shell-source`,
+- `links.txt` kinds: `link`, `link-children`, `copy`, `seed`, `shell-source`,
   `git-include`, `ssh-include`, `firefox-user-js`
 - tags: `linux`, `darwin`, `gui`, `no-nixos`, `nixos-only`, `nobin`, `bin:NAME`
 

@@ -9,7 +9,7 @@
 #   ../install.sh     --on-conflict prompt   (Ubuntu / macOS, by hand)
 #   ../nix/home.nix   --on-conflict replace  (NixOS activation; its onConflict option)
 #
-# WHICH KINDS THIS OWNS: link, link-children, copy, firefox-user-js,
+# WHICH KINDS THIS OWNS: link, link-children, copy, seed, firefox-user-js,
 # ssh-include.
 #
 # WHICH KINDS IT DOES NOT, and why. shell-source and git-include inject a block
@@ -199,6 +199,57 @@ make_copy() {
   CHANGED=$((CHANGED + 1))
 }
 
+# Seed a config THE APPLICATION ITSELF WRITES TO: copy the template onto a
+# machine that has none, then never touch it again. The live file then carries
+# this machine's own content -- gitpane's scan roots, the theme its `t` picker
+# saved back -- which is exactly what must not become tracked content in a
+# public repo.
+#
+# `copy` is the wrong kind for this, and was briefly used for it. copy means
+# "make dest match src", so a live file that has DIVERGED -- the entire point
+# of a seed -- is a conflict on every single run: a warning under
+# --on-conflict skip, and a backup-then-overwrite under replace, which resets
+# the machine's own settings and leaves a .pre-dotfiles.<stamp> file behind.
+#
+# A SYMLINK at the destination is never legitimate here. It is what this row
+# produced before this kind existed, and it means the application has been
+# writing straight into the checkout. Materialise it into a real file rather
+# than leaving the machine broken and saying nothing: the content is identical
+# either way, so there is nothing to lose by doing it silently-correctly.
+make_seed() {
+  local src="$1" dest="$2"
+  [[ -e $src ]] || { warn "source missing, skipping: ${src}"; SKIPPED=$((SKIPPED + 1)); return; }
+
+  if [[ -L $dest ]]; then
+    if [[ "$(readlink -f -- "$dest" 2>/dev/null)" != "$(readlink -f -- "$src" 2>/dev/null)" ]]; then
+      # Points somewhere that is not our template: someone's own arrangement,
+      # so it goes through the usual conflict policy rather than being assumed.
+      clear_target "$dest" "symlink -> $(readlink -- "$dest")" || return
+    elif (( DRY_RUN )); then
+      say "DRY-RUN would replace the symlink ${dest} with a real file"
+      CHANGED=$((CHANGED + 1))
+      return
+    else
+      rm -f -- "$dest"
+    fi
+  elif [[ -e $dest ]]; then
+    log "ok       ${dest#"$TARGET_HOME"/} (seeded; left as this machine's own)"
+    OK=$((OK + 1))
+    return
+  fi
+
+  if (( DRY_RUN )); then
+    say "DRY-RUN would seed ${src} -> ${dest}"
+    CHANGED=$((CHANGED + 1))
+    return
+  fi
+
+  mkdir -p -- "$(dirname -- "$dest")"
+  cp -f -- "$src" "$dest" || die "could not seed ${dest}"
+  say "seeded   ${dest#"$TARGET_HOME"/} (machine-local from here on; never overwritten)"
+  CHANGED=$((CHANGED + 1))
+}
+
 # Firefox prefs: the profile directories are randomly named, so this is the one
 # row whose target cannot be written down. Covers both packaging layouts.
 apply_firefox_user_js() {
@@ -373,6 +424,10 @@ while IFS=$'\t' read -r kind src dest _tags; do
 
     copy)
       make_copy "$abs_src" "$abs_dest"
+      ;;
+
+    seed)
+      make_seed "$abs_src" "$abs_dest"
       ;;
 
     firefox-user-js)

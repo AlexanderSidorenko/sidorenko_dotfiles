@@ -153,7 +153,7 @@ let
 
   # --- 5. Manifest vocabulary ----------------------------------------------
   requiredKinds = [
-    "link" "link-children" "copy" "shell-source"
+    "link" "link-children" "copy" "seed" "shell-source"
     "git-include" "ssh-include" "firefox-user-js"
   ];
   requiredTags = [ "linux" "darwin" "gui" "no-nixos" "nixos-only" "nobin" "bin:" ];
