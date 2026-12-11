@@ -24,6 +24,8 @@
 # Usage:
 #   ./tests/ubuntu-vm.sh                 # fast: placement + config, no packages
 #   ./tests/ubuntu-vm.sh --packages      # also install the ~66 Nix packages (slow)
+#   ./tests/ubuntu-vm.sh --apt           # also run the apt steps (ddcutil), and check
+#                                        # bin/monitor-input can reach a monitor
 #   ./tests/ubuntu-vm.sh --keep          # leave the VM disk for inspection
 #   ./tests/ubuntu-vm.sh --shell         # drop to a shell in the guest at the end
 #   ./tests/ubuntu-vm.sh --release jammy # a different Ubuntu
@@ -44,6 +46,7 @@ MEM_WITH_PACKAGES=8192
 CPUS=4
 DISK_SIZE="20G"
 WITH_PACKAGES=0
+WITH_APT=0
 KEEP=0
 DROP_SHELL=0
 TIMEOUT=1800
@@ -59,6 +62,7 @@ MEM_SET=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --packages)  WITH_PACKAGES=1 ;;
+    --apt)       WITH_APT=1 ;;
     --keep)      KEEP=1 ;;
     --shell)     DROP_SHELL=1; KEEP=1 ;;
     --release)   RELEASE="$2"; shift ;;
@@ -241,7 +245,10 @@ in_vm 'test -d /mnt/dotfiles-src/manifests' ||
 log "copying the repo into the guest"
 in_vm 'rm -rf ~/.sidorenko_dotfiles && cp -a /mnt/dotfiles-src ~/.sidorenko_dotfiles && git -C ~/.sidorenko_dotfiles status --short >/dev/null 2>&1 || true'
 
-INSTALL_FLAGS="--yes --no-apt"
+# --no-apt unless --apt: the apt steps need the network and are slow, and on a
+# headless image the only one that runs is ddcutil (the GUI apps need a GUI).
+INSTALL_FLAGS="--yes"
+(( WITH_APT )) || INSTALL_FLAGS="$INSTALL_FLAGS --no-apt"
 (( WITH_PACKAGES )) && INSTALL_FLAGS="$INSTALL_FLAGS --packages" || INSTALL_FLAGS="$INSTALL_FLAGS --no-nix --no-packages"
 
 log "running install.sh ${INSTALL_FLAGS}"
@@ -317,9 +324,25 @@ elif (( TSV_PASS < 15 )); then
   VERIFY_RC=1
 fi
 
+# What install.sh's ddcutil step left behind, measured by the script that
+# depends on it. Exit 2 means every piece is in place and no monitor answers,
+# which is all a VM can have; 1 means a piece is missing.
+if (( WITH_APT )); then
+  log "running bin/monitor-input check"
+  set +e
+  in_vm 'cd ~/.sidorenko_dotfiles && ./bin/monitor-input check 2>&1' | tee "${WORK}/monitor-input.log"
+  MI_RC=${PIPESTATUS[0]}
+  set -e
+  if (( MI_RC != 2 )); then
+    warn "monitor-input check exited ${MI_RC}, want 2 (set up, no monitor)."
+    VERIFY_RC=1
+  fi
+fi
+
 RESULTS_DIR="${CACHE_DIR}/last-ubuntu-${RELEASE}"
 mkdir -p "$RESULTS_DIR"
 cp -f "${WORK}/verify.tsv" "${WORK}/verify.log" "${WORK}/install.log" "$RESULTS_DIR/" 2>/dev/null || true
+cp -f "${WORK}/monitor-input.log" "$RESULTS_DIR/" 2>/dev/null || true
 cp -f "${WORK}/console.log" "$RESULTS_DIR/" 2>/dev/null || true
 
 if (( DROP_SHELL )); then

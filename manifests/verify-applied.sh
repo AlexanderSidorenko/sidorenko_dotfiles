@@ -553,6 +553,9 @@ if ! skipped_cat gsettings; then
     gsettings_extension_schema_dirs
     declare -A HAVE=()
     while IFS= read -r s; do HAVE["$s"]=1; done < <(gsettings list-schemas 2>/dev/null)
+    # Relocatable schemas as the applier keys them: <schema>: for a
+    # <schema>:<path> row.
+    while IFS= read -r s; do HAVE["$s:"]=1; done < <(gsettings list-relocatable-schemas 2>/dev/null)
 
     while IFS= read -r raw || [[ -n $raw ]]; do
       line="${raw%%$'\t'#*}"; line="${line%%' '#*}"
@@ -575,7 +578,9 @@ if ! skipped_cat gsettings; then
       [[ $tags == no-nixos   ]] && (( NIXOS ))   && continue
       [[ $tags == nixos-only ]] && (( ! NIXOS )) && continue
 
-      if [[ -z ${HAVE[$schema]:-} ]]; then
+      probe="$schema"
+      [[ $schema == *:* ]] && probe="${schema%%:*}:"
+      if [[ -z ${HAVE[$probe]:-} ]]; then
         emit SKIP gsettings "${schema##*.} ${key}" "schema not installed"
         continue
       fi

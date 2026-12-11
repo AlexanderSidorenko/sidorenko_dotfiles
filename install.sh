@@ -165,7 +165,7 @@ install.sh — install these dotfiles. Idempotent; safe to re-run.
       --no-nix            do not install Nix even if it is missing
       --packages          install the Nix package set (default when --yes)
       --no-packages       skip the Nix package set (much faster)
-      --no-apt            skip apt/PPA packages and Obsidian
+      --no-apt            skip apt/PPA packages (Alacritty, ddcutil) and Obsidian
   -h, --help              this
 
 The non-interactive modes exist so this can be tested unattended in a VM; see
@@ -925,6 +925,70 @@ maybe_install_extra_packages() {
   fi
 }
 
+# ddcutil, for bin/monitor-input: Super+F12 (gsettings.txt) hands the desk
+# monitor to the other computer over DDC/CI. From apt rather than Nix, unlike
+# the rest of the CLI set, because what it needs beside the binary is system
+# state: the i2c-dev module at boot, and a udev rule that gives the logged-in
+# user (uaccess) the i2c buses on a display controller and NOT the board's
+# SMBus, which a group-wide grant would. Ubuntu's 2.x package carries both;
+# for an older one (24.04 ships 1.4.1) this writes whichever is missing, with
+# the rule text ddcutil 2.x ships. Re-running it changes nothing.
+DDCUTIL_RULE='SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", ATTRS{class}=="0x03*", TAG+="uaccess"'
+
+install_ddcutil() {
+  [[ "$(uname)" == "Linux" ]] || return 0
+  require_apt "ddcutil" || return 0
+
+  if apt_pkg_installed ddcutil; then
+    log "ddcutil already installed."
+  else
+    log "Installing ddcutil..."
+    if ! { sudo apt-get update && sudo apt-get install -y ddcutil; }; then
+      note_failure "ddcutil: apt-get install"
+      return 0
+    fi
+  fi
+
+  # -s: a rules or modules-load directory may not exist on this release.
+  if grep -lsqE 'ATTRS\{class\}=="0x03[^"]*".*uaccess' \
+      /etc/udev/rules.d/*.rules /usr/lib/udev/rules.d/*.rules /lib/udev/rules.d/*.rules; then
+    log "ddcutil: a udev rule already gives the display i2c buses to the logged-in user."
+  else
+    log "ddcutil: writing /etc/udev/rules.d/60-ddcutil-i2c.rules (the package has no uaccess rule)."
+    printf '# Written by sidorenko_dotfiles install.sh: the rule ddcutil 2.x ships.\n%s\n' \
+      "$DDCUTIL_RULE" | sudo tee /etc/udev/rules.d/60-ddcutil-i2c.rules >/dev/null ||
+      note_failure "ddcutil: udev rule"
+  fi
+
+  if grep -qsE '^[[:space:]]*i2c[-_]dev\b' \
+      /etc/modules-load.d/*.conf /usr/lib/modules-load.d/*.conf /lib/modules-load.d/*.conf /etc/modules ||
+     grep -qs '/i2c-dev\.ko' "/lib/modules/$(uname -r)/modules.builtin"; then
+    log "ddcutil: i2c-dev is loaded at boot."
+  else
+    log "ddcutil: loading i2c-dev at boot (/etc/modules-load.d/i2c-dev.conf)."
+    printf 'i2c-dev\n' | sudo tee /etc/modules-load.d/i2c-dev.conf >/dev/null ||
+      note_failure "ddcutil: i2c-dev at boot"
+  fi
+
+  # Now as well, so the first Super+F12 does not wait for a reboot: load the
+  # module, and replay the i2c nodes through udev so the rule's ACL lands on
+  # the running session.
+  sudo modprobe i2c-dev || note_failure "ddcutil: modprobe i2c-dev"
+  if ! { sudo udevadm control --reload &&
+         sudo udevadm trigger --subsystem-match=i2c-dev --action=change; }; then
+    note_failure "ddcutil: udevadm trigger"
+  fi
+}
+
+maybe_install_ddcutil() {
+  local prompt="${C_GREEN}[sidorenko_dotfiles] Install ddcutil, so Super+F12 switches the desk monitor's input? (apt, uses sudo) [Y/n] ${C_RESET}"
+  if ! confirm_yes_no "$prompt" Y; then
+    log "Skipped ddcutil."
+    return 0
+  fi
+  install_ddcutil
+}
+
 # Nix itself (multi-user daemon install). Nearly every CLI tool comes from Nix
 # (see nix-packages.sh), so on a fresh machine this is the prerequisite for
 # install_nix_packages below. The official installer is interactive and uses
@@ -1091,6 +1155,7 @@ main() {
   # Non-Nix GUI apps last; they do not depend on anything above.
   if (( DO_APT )); then
     maybe_install_extra_packages
+    maybe_install_ddcutil
   else
     log "Skipping apt/PPA packages and Obsidian (--no-apt)."
   fi

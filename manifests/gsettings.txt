@@ -7,6 +7,9 @@
 # FORMAT
 #   <schema>  <key>  <value>
 #
+# <schema> is <schema>:<path> for a relocatable schema, whose keys live at
+# whatever path names them; a custom keyboard shortcut's do.
+#
 # <value> is the REST of the line and is a GVariant literal exactly as
 # `gsettings set` wants it: strings carry their own quotes ('RIGHT'), arrays
 # use brackets (['<Super>1']), booleans and integers are bare.
@@ -192,3 +195,20 @@ org.gnome.desktop.peripherals.keyboard numlock-state              false
 # comparing.
 org.gnome.desktop.peripherals.keyboard delay                      195
 org.gnome.desktop.peripherals.keyboard repeat-interval            15
+
+# --- Custom shortcuts ------------------------------------------------------
+# A custom shortcut is two things: its keys (name, binding, command) under a
+# path of its own, and that path's entry in media-keys' custom-keybindings
+# LIST. This file owns the list outright. A shortcut made by hand in
+# Settings is dropped from it at the next apply, so a new one belongs here as
+# rows like these. A shortcut's own keys come first, so it is complete before
+# the list points GNOME at it.
+#
+# Super+F12 hands the desk monitor to the other computer: ../bin/monitor-input
+# says how. The same row on every machine, because the computer showing is the
+# one the keyboard is attached to, and so the one that gets the key. GNOME
+# runs the command without a shell, so `sh -c` supplies one for $HOME.
+org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/monitor-input/ name     'Switch the desk monitor to the other computer'
+org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/monitor-input/ binding  '<Super>F12'
+org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/monitor-input/ command  'sh -c "exec $HOME/.sidorenko_dotfiles/bin/monitor-input toggle"'
+org.gnome.settings-daemon.plugins.media-keys custom-keybindings ['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/monitor-input/']

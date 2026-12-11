@@ -171,6 +171,18 @@
 
           echo "OK: the ssh Include is written through a link" >$out
         '';
+
+        # bin/monitor-input against a fake ddcutil: the input each command
+        # asks for, and nothing written when the monitor cannot be read.
+        # Linux-only, like the script (flock, and ddcutil itself).
+      } // pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
+        monitor-input = pkgs.runCommand "sidorenko-dotfiles-monitor-input"
+          {
+            nativeBuildInputs = with pkgs; [ bash coreutils gnugrep gnused util-linux ];
+          } ''
+          set -euo pipefail
+          bash ${./tests/monitor-input.sh} ${./bin/monitor-input} | tee $out
+        '';
       }
       # The VM test and the interface contract are Linux-only (nixosTest needs
       # KVM), so they are merged in for those systems rather than claimed for

@@ -27,7 +27,9 @@ flake.nix           — exports both modules + packages.gitpane + the checks;
 tests/              — ubuntu-vm.sh boots a CLEAN Ubuntu cloud image under
                       QEMU/KVM, runs install.sh unattended, then measures the
                       result with manifests/verify-applied.sh; compare-platforms.sh
-                      diffs an Ubuntu run against a NixOS one
+                      diffs an Ubuntu run against a NixOS one; monitor-input.sh
+                      drives bin/monitor-input against a fake ddcutil (also a
+                      flake check)
 shrc                — unified shell config sourced by both bash and zsh
 gitconfig           — git defaults (delta, nvim, moor pager)
 gitconfig.personal  — optional personal identity include
@@ -46,8 +48,9 @@ bin/                — custom scripts (clip, mem, ram-health, ssh-host-setup.sh
                       ssh-remove-id, ssh-restore-yk, yk-plugged, neovide, tmux-snapshot, tmux-restore,
                       cc-session (Claude conversation topics, tab state, and the hooks
                       claude/settings.json runs),
-                      sweep-branches, audit-repos, tig-diff, and the PR review helpers:
-                      pr-help, pr-prep, pr-draft, pr-diff, pr-threads)
+                      sweep-branches, audit-repos, tig-diff, monitor-input (Super+F12:
+                      the desk monitor to the other computer, over DDC/CI), and the PR
+                      review helpers: pr-help, pr-prep, pr-draft, pr-diff, pr-threads)
 bin/lib/            — sourced helpers, not executables (meminfo.sh, ssh-keys.sh)
 githooks/           — this repo's own git hooks (commit-msg enforces [job] prefix)
 ```
@@ -165,6 +168,7 @@ nix shell nixpkgs#qemu nixpkgs#cloud-utils nixpkgs#openssh nixpkgs#curl nixpkgs#
   --command ./tests/ubuntu-vm.sh
 ./tests/ubuntu-vm.sh --packages   # also install the ~64 Nix packages (slow, 8 GiB VM)
 ./tests/ubuntu-vm.sh --shell      # drop into the guest afterwards to poke around
+./tests/ubuntu-vm.sh --apt        # also the apt steps (ddcutil), then `monitor-input check`
 
 # Then compare the two runs on the checks they share
 ./tests/compare-platforms.sh
@@ -240,6 +244,7 @@ bash -n bin/ssh-host-setup.sh && shellcheck -x bin/ssh-host-setup.sh
 bash -n bin/ssh-restore-yk && shellcheck -x bin/ssh-restore-yk
 shellcheck bin/lib/ssh-keys.sh   # likewise
 sh -n bin/yk-plugged && shellcheck bin/yk-plugged   # POSIX sh: ssh_config runs it per connection
+bash -n bin/monitor-input && shellcheck bin/monitor-input && ./tests/monitor-input.sh
 ```
 
 ## Important notes

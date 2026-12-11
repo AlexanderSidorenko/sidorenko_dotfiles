@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# monitor-input — hand the desk monitor to the other computer, over DDC/CI.
+#
+# The desk has one monitor, an ASUS PG32UCDM, with the desktop on its HDMI-1
+# and a laptop on its USB-C. Its Auto KVM moves the keyboard and mouse with
+# the picture, so changing computers means changing the input, and DDC/CI
+# does that from whichever computer is showing (VCP feature 0x60). GNOME runs
+# `monitor-input toggle` on Super+F12 on every machine
+# (../manifests/gsettings.txt), and one key on the keyboard sends Super+F12.
+#
+#   monitor-input [toggle]   HDMI-1 -> USB-C; any other input -> HDMI-1
+#   monitor-input hdmi-1 | hdmi-2 | dp | usb-c
+#   monitor-input get        the input showing now
+#   monitor-input check      can this machine reach the monitor? (see below)
+#
+# THE CODES are the ones the monitor's capabilities string lists for 0x60:
+# 11 HDMI-1, 12 HDMI-2, 0f DisplayPort, 1a USB-C. ddcutil has no name for
+# 1a, but it is the only code left. Read with `ddcutil capabilities`,
+# 2026-12-09.
+#
+# TOGGLE READS THE INPUT FIRST. From HDMI-1 it goes to USB-C, and from
+# anything else to HDMI-1, so a laptop that reads its input back wrongly
+# still hands the monitor to the desktop.
+#
+# THE MONITOR IS NAMED BY ITS EDID MODEL, never by i2c bus number. The bus
+# number depends on driver load order (the desktop has two GPUs); the model
+# does not.
+#
+# DEVICE ACCESS is the machine's job, not this script's: ddcutil needs the
+# i2c-dev module and read-write on the monitor's bus. ddcutil's own udev rule
+# grants that to the logged-in user, for buses on a display controller only.
+#   Ubuntu  install.sh installs the ddcutil package, which carries the rule
+#           and loads i2c-dev at boot
+#   NixOS   the host configuration does
+# `check` says which piece is missing. It exits 1 when the setup is
+# incomplete, and 2 when the setup is complete but no PG32UCDM answers (as in
+# a VM, or with the cable out).
+#
+# A key binding has no terminal, so failures also go to the journal:
+#   journalctl -t monitor-input
+set -euo pipefail
+
+MODEL="PG32UCDM"
+DESKTOP=0x11   # HDMI-1
+LAPTOP=0x1a    # USB-C
+
+usage() { sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+
+fail() {
+  printf 'monitor-input: %s\n' "$*" >&2
+  logger -t monitor-input -- "$*" 2>/dev/null || true
+  exit 1
+}
+
+code_of() {
+  case "$1" in
+    hdmi-1) echo 0x11 ;;
+    hdmi-2) echo 0x12 ;;
+    dp)     echo 0x0f ;;
+    usb-c)  echo 0x1a ;;
+    *) return 1 ;;
+  esac
+}
+
+name_of() {
+  case "$1" in
+    0x11) echo hdmi-1 ;;
+    0x12) echo hdmi-2 ;;
+    0x0f) echo dp ;;
+    0x1a) echo usb-c ;;
+    *)    echo "unknown ($1)" ;;
+  esac
+}
+
+ddc() { ddcutil --model "$MODEL" "$@"; }
+
+# The input showing now, as 0xNN. ddcutil's terse form is `VCP 60 SNC x11`.
+current() {
+  local out
+  out="$(ddc --terse getvcp 60 2>&1)" || fail "cannot read the monitor's input: ${out}"
+  [[ $out =~ VCP\ 60\ SNC\ x([0-9a-fA-F]{2}) ]] ||
+    fail "unexpected reply to getvcp 60: ${out}"
+  printf '0x%s\n' "${BASH_REMATCH[1],,}"
+}
+
+# --noverify: ddcutil otherwise reads 0x60 back right after the write, while
+# the monitor is busy changing inputs, and reports a failure that did not
+# happen.
+set_input() {
+  local out
+  out="$(ddc --noverify setvcp 60 "$1" 2>&1)" ||
+    fail "cannot switch to $(name_of "$1"): ${out}"
+  logger -t monitor-input -- "switched to $(name_of "$1")" 2>/dev/null || true
+}
+
+check() {
+  local bad=0 rules
+  if command -v ddcutil >/dev/null 2>&1; then
+    printf 'ok    ddcutil %s\n' "$(ddcutil --version 2>/dev/null | head -n1)"
+  else
+    printf 'FAIL  ddcutil is not installed\n'; bad=1
+  fi
+  # i2c-dev is a module on NixOS and may be built in elsewhere; either way it
+  # registers the i2c-dev class.
+  if [[ -d /sys/class/i2c-dev ]]; then
+    printf 'ok    i2c-dev is loaded\n'
+  else
+    printf 'FAIL  i2c-dev is not loaded\n'; bad=1
+  fi
+  if grep -qsE '^[[:space:]]*i2c[-_]dev\b' /etc/modules-load.d/*.conf \
+       /usr/lib/modules-load.d/*.conf /lib/modules-load.d/*.conf /etc/modules ||
+     grep -qs '/i2c-dev\.ko' "/lib/modules/$(uname -r)/modules.builtin"; then
+    printf 'ok    i2c-dev is loaded at boot\n'
+  else
+    printf 'FAIL  nothing loads i2c-dev at boot\n'; bad=1
+  fi
+  # ddcutil 2.x matches "0x03*"; older packages spell out a class.
+  rules="$(grep -lsE 'ATTRS\{class\}=="0x03[^"]*".*uaccess' \
+    /etc/udev/rules.d/*.rules /run/udev/rules.d/*.rules \
+    /usr/lib/udev/rules.d/*.rules /lib/udev/rules.d/*.rules | head -n1 || true)"
+  if [[ -n $rules ]]; then
+    printf 'ok    display i2c buses go to the logged-in user (%s)\n' "$rules"
+  else
+    printf 'FAIL  no udev rule gives the logged-in user the display i2c buses\n'; bad=1
+  fi
+  (( bad )) && return 1
+  local out
+  if out="$(ddc --terse getvcp 60 2>&1)" && [[ $out =~ VCP\ 60\ SNC\ x([0-9a-fA-F]{2}) ]]; then
+    printf 'ok    %s answers; showing %s\n' "$MODEL" "$(name_of "0x${BASH_REMATCH[1],,}")"
+  else
+    printf 'none  no %s answers: %s\n' "$MODEL" "${out//$'\n'/ }"
+    return 2
+  fi
+}
+
+cmd="${1:-toggle}"
+case "$cmd" in
+  -h|--help) usage ;;
+  check) check; exit $? ;;
+esac
+
+command -v ddcutil >/dev/null 2>&1 ||
+  fail "ddcutil is not installed (Ubuntu: install.sh; NixOS: the host configuration)"
+
+# `now=$(current)` and never `[[ $(current) == ... ]]`: fail() inside a
+# command substitution exits only the subshell, and only an assignment
+# carries its status back to set -e. Inside the test, an unreadable monitor
+# read as "not HDMI-1" and switched to it anyway.
+case "$cmd" in
+  get) now="$(current)"; name_of "$now"; exit 0 ;;
+  toggle) ;;
+  *) target="$(code_of "$cmd")" || usage 2 ;;
+esac
+
+# One switch at a time: a second press while the first is still talking to
+# the monitor is dropped, not queued.
+exec 9>"${XDG_RUNTIME_DIR:-/tmp}/monitor-input.lock"
+flock -n 9 || exit 0
+
+if [[ $cmd == toggle ]]; then
+  now="$(current)"
+  if [[ $now == "$DESKTOP" ]]; then target="$LAPTOP"; else target="$DESKTOP"; fi
+fi
+set_input "$target"

@@ -96,6 +96,10 @@ fi
 # rather than once per key (dash-to-dock alone is 32 rows).
 declare -A HAVE_SCHEMA=()
 while IFS= read -r s; do HAVE_SCHEMA["$s"]=1; done < <(gsettings list-schemas 2>/dev/null)
+# A relocatable schema (a custom shortcut's) has no path of its own, so its
+# rows name one, <schema>:<path>, and are in scope when the schema is
+# installed. Keyed with a trailing ':' so the two kinds cannot collide.
+while IFS= read -r s; do HAVE_SCHEMA["$s:"]=1; done < <(gsettings list-relocatable-schemas 2>/dev/null)
 
 CHANGED=0 OK=0 SKIPPED=0 FAILED=0
 declare -A MISSING_REPORTED=()
@@ -153,7 +157,9 @@ while IFS= read -r raw || [[ -n $raw ]]; do
   [[ $tags == no-nixos   ]] && (( NIXOS ))   && { SKIPPED=$((SKIPPED+1)); continue; }
   [[ $tags == nixos-only ]] && (( ! NIXOS )) && { SKIPPED=$((SKIPPED+1)); continue; }
 
-  if [[ -z ${HAVE_SCHEMA[$schema]:-} ]]; then
+  probe="$schema"
+  [[ $schema == *:* ]] && probe="${schema%%:*}:"
+  if [[ -z ${HAVE_SCHEMA[$probe]:-} ]]; then
     if [[ -z ${MISSING_REPORTED[$schema]:-} ]]; then
       log "schema not installed, skipping its keys: ${schema}"
       MISSING_REPORTED["$schema"]=1
