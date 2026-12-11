@@ -62,8 +62,6 @@ git worktree add -b explain/<scope> ../<repo>-explain-<scope> HEAD
 
 Invoking this skill is the request to commit on the explain branch, and
 only there. Commit as you go so the work survives a compacted context.
-Never push it, whatever the repository's push policy says: the branch is
-the user's reading aid, not the project's work. Push only when asked.
 
 ## 3. Read
 
