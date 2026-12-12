@@ -369,19 +369,36 @@ pkgs.testers.runNixOSTest {
             "the replacement was not named in the activation's journal"
 
     # The gsettings unit is bound to graphical-session.target, so it only runs
-    # once the user session is up. Wait for the session rather than the unit:
-    # on a headless-ish VM GDM can take a while to settle.
+    # once the user session is up, and on a headless-ish VM GDM can take a
+    # while to settle.
+    #
+    # What says it has FINISHED is ExecMainExitTimestampMonotonic, which stays
+    # 0 until its process first exits. Nothing simpler does: a oneshot without
+    # RemainAfterExit is never "active", and its Result reads "success" before
+    # it has run at all. A wait on either passes while apply-gsettings.sh is
+    # still writing, and verify-applied below then reads the keys it writes
+    # last before they are set.
     with subtest("graphical session starts and the gsettings unit runs"):
         machine.wait_for_unit("display-manager.service")
+        gsettings_show = (
+            "systemctl --user --machine=${user}@ show sidorenko-gsettings.service "
+            "-p ActiveState -p Result -p ExecMainExitTimestampMonotonic"
+        )
         machine.wait_until_succeeds(
-            "systemctl --user --machine=${user}@ is-active sidorenko-gsettings.service "
-            "|| systemctl --user --machine=${user}@ show sidorenko-gsettings.service "
-            "-p Result --value | grep -qx success",
+            f"s=$({gsettings_show}) "
+            "&& grep -qxE 'ActiveState=(inactive|failed)' <<<\"$s\" "
+            "&& grep -qxE 'ExecMainExitTimestampMonotonic=[1-9][0-9]*' <<<\"$s\"",
             timeout=180,
         )
+        # By field, as root: `--user-unit` also matches the caller's own uid,
+        # and journalctl cannot connect as another user (`-M ${user}@`).
         print(machine.succeed(
-            "journalctl --user-unit sidorenko-gsettings -M ${user}@ --no-pager || true"
+            "journalctl --no-pager _SYSTEMD_USER_UNIT=sidorenko-gsettings.service "
+            "+ USER_UNIT=sidorenko-gsettings.service || true"
         ))
+        state = machine.succeed(gsettings_show)
+        assert "Result=success" in state.splitlines(), \
+            f"sidorenko-gsettings.service did not succeed; its journal is above:\n{state}"
 
     # The measurement, by the same script the Ubuntu VM runs.
     with subtest("verify-applied: everything the manifests imply is true"):
