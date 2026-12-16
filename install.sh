@@ -25,7 +25,8 @@
 # WHAT STAYS HERE. Everything that is genuinely Ubuntu/macOS-only or cannot be
 # expressed as data: apt and PPA packages, Obsidian, the Nix installation
 # itself, the Claude Code native installer, the GNOME extension install, the
-# nvim plugin restore, macOS `defaults write` key repeat, chsh, and the
+# nvim plugin restore, ssh-tpm-agent's socket and the TPM grant it needs,
+# macOS `defaults write` key repeat, chsh, and the
 # marker-block injections into ~/.bashrc / ~/.zshrc / ~/.gitconfig (on NixOS
 # home-manager owns those files, so they cannot be appended to there).
 #
@@ -52,7 +53,7 @@ ASSUME=default         # default | yes  — what non-interactive prompts answer
 ON_CONFLICT=""         # passed to apply-links.sh; default depends on the mode
 DO_NIX=1               # install Nix itself if absent
 DO_PACKAGES=auto       # auto = ask (or default) | yes | no
-DO_APT=1               # apt/PPA packages and Obsidian
+DO_APT=1               # apt/PPA packages, Obsidian, and the other sudo steps
 
 # Steps that failed but were not fatal. Interactively, warning and carrying on
 # is right: you can see the warning and decide. Unattended it is NOT — an exit
@@ -165,7 +166,8 @@ install.sh — install these dotfiles. Idempotent; safe to re-run.
       --no-nix            do not install Nix even if it is missing
       --packages          install the Nix package set (default when --yes)
       --no-packages       skip the Nix package set (much faster)
-      --no-apt            skip apt/PPA packages (Alacritty, ddcutil) and Obsidian
+      --no-apt            skip apt/PPA packages (Alacritty, ddcutil), Obsidian,
+                          and the TPM grant for ssh-tpm-agent (all use sudo)
   -h, --help              this
 
 The non-interactive modes exist so this can be tested unattended in a VM; see
@@ -989,6 +991,82 @@ maybe_install_ddcutil() {
   install_ddcutil
 }
 
+# ssh-tpm-agent, for bin/ssh-host-setup.sh's TPM keys, which ssh finds through
+# the IdentityAgent line that script writes. Nix supplies the binaries
+# (packages.txt) and links.txt places the user units; what is left is state no
+# manifest holds: the socket enabled in the user manager (no sudo), and the TPM
+# opened to this user (sudo, so it goes with the apt steps).
+
+# The unit runs %h/.nix-profile/bin/ssh-tpm-agent, so without that binary there
+# is nothing to enable.
+enable_ssh_tpm_agent() {
+  [[ "$(uname)" == "Linux" ]] || return 0
+  if [[ ! -x "$HOME/.nix-profile/bin/ssh-tpm-agent" ]]; then
+    log "ssh-tpm-agent: not in the Nix profile (packages not installed), so its socket stays off."
+    return 0
+  fi
+  if ! systemctl --user show-environment >/dev/null 2>&1; then
+    warn "ssh-tpm-agent: no systemd user manager here. Later: systemctl --user enable --now ssh-tpm-agent.socket"
+    return 0
+  fi
+  if ! { systemctl --user daemon-reload && systemctl --user enable --now ssh-tpm-agent.socket; }; then
+    note_failure "ssh-tpm-agent: enabling its socket"
+    return 0
+  fi
+  log "ssh-tpm-agent: listening on ${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/ssh-tpm-agent.sock."
+}
+
+# /dev/tpmrm0 is root:tss 0660 once a udev rule says so: systemd's own on
+# recent releases, else tpm-udev's, which also creates the group. The agent
+# then needs this user in tss, which reaches a session, and the user manager
+# that starts the agent, only at the next login.
+in_tss() { id -nG "$(id -un)" | tr ' ' '\n' | grep -qx tss; }
+
+grant_tpm_access() {
+  local me
+  me="$(id -un)"
+  if ! getent group tss >/dev/null; then
+    require_apt "tpm-udev" || return 0
+    log "TPM: no tss group; installing tpm-udev, which makes it and the udev rule..."
+    if ! { sudo apt-get update && sudo apt-get install -y tpm-udev; }; then
+      note_failure "TPM: apt-get install tpm-udev"
+      return 0
+    fi
+  fi
+  if [[ "$(stat -c %G /dev/tpmrm0)" != tss ]]; then
+    sudo udevadm control --reload &&
+      sudo udevadm trigger --subsystem-match=tpmrm --action=change &&
+      sudo udevadm settle || true
+    if [[ "$(stat -c %G /dev/tpmrm0)" != tss ]]; then
+      note_failure "TPM: /dev/tpmrm0 is group $(stat -c %G /dev/tpmrm0), not tss: no udev rule gives it to tss"
+      return 0
+    fi
+  fi
+  if ! in_tss; then
+    sudo usermod -aG tss "$me" || { note_failure "TPM: usermod -aG tss ${me}"; return 0; }
+    warn "TPM: added ${me} to tss. Log out and back in (or reboot) before using a TPM key: the session and the agent's user manager get the group only then."
+  fi
+}
+
+maybe_grant_tpm_access() {
+  [[ "$(uname)" == "Linux" ]] || return 0
+  if [[ ! -e /dev/tpmrm0 ]]; then
+    log "TPM: none here (no /dev/tpmrm0), so nothing to grant."
+    return 0
+  fi
+  if [[ "$(stat -c %G /dev/tpmrm0)" == tss ]] && in_tss; then
+    log "TPM: /dev/tpmrm0 is tss's, and $(id -un) is in tss."
+    return 0
+  fi
+  local prompt
+  prompt="${C_GREEN}[sidorenko_dotfiles] Give $(id -un) the TPM (the tss group), for ssh-tpm-agent's keys? (uses sudo) [Y/n] ${C_RESET}"
+  if ! confirm_yes_no "$prompt" Y; then
+    log "Skipped the TPM grant."
+    return 0
+  fi
+  grant_tpm_access
+}
+
 # Nix itself (multi-user daemon install). Nearly every CLI tool comes from Nix
 # (see nix-packages.sh), so on a fresh machine this is the prerequisite for
 # install_nix_packages below. The official installer is interactive and uses
@@ -1151,13 +1229,15 @@ main() {
   esac
 
   install_nvim_plugins
+  enable_ssh_tpm_agent
 
   # Non-Nix GUI apps last; they do not depend on anything above.
   if (( DO_APT )); then
     maybe_install_extra_packages
     maybe_install_ddcutil
+    maybe_grant_tpm_access
   else
-    log "Skipping apt/PPA packages and Obsidian (--no-apt)."
+    log "Skipping apt/PPA packages, Obsidian and the TPM grant (--no-apt)."
   fi
 
   if (( ${#SOFT_FAILURES[@]} )); then

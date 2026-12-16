@@ -1,0 +1,20 @@
+# ssh-tpm-agent, started by ssh-tpm-agent.socket at the first connection. It
+# loads every ~/.ssh/*.tpm key when it starts. Opening /dev/tpmrm0 takes the tss
+# group, which install.sh grants; the user manager picks it up at the next login.
+#
+# Two differences from the units `ssh-tpm-agent --install-user-units` writes:
+#   ExecStart names the Nix profile's link, not a /nix/store path. A store path
+#   in a unit file is no GC root, so the next nix-env upgrade and garbage
+#   collection would leave the unit starting nothing.
+#   No ConditionEnvironment=!SSH_AGENT_PID and no Also=ssh-agent.socket: those
+#   are for replacing ssh-agent, and this agent runs beside the session's.
+[Unit]
+Description=ssh-tpm-agent (TPM-sealed SSH keys)
+Documentation=man:ssh-tpm-agent(1)
+Requires=ssh-tpm-agent.socket
+
+[Service]
+Environment=SSH_TPM_AUTH_SOCK=%t/ssh-tpm-agent.sock
+ExecStart=%h/.nix-profile/bin/ssh-tpm-agent
+SuccessExitStatus=2
+Type=simple

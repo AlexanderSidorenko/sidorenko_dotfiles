@@ -104,6 +104,11 @@ zstd
 
 # --- Linux-only ------------------------------------------------------------
 sshfs             linux       # FUSE-based; nixpkgs marks it Linux-only
+# TPM-sealed SSH keys, bin/ssh-host-setup.sh's `tpm` kind; its user units are
+# links.txt's systemd/ rows. Not on NixOS: there the host's own modules install
+# and run the agent (home-manager's services.ssh-tpm-agent, or a system
+# service), and a profile copy would shadow theirs.
+ssh-tpm-agent     linux,no-nixos
 
 # --- Linux GUI-only --------------------------------------------------------
 wl-clipboard      linux,gui,bin:wl-copy

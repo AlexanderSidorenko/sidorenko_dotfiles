@@ -1,0 +1,20 @@
+# ssh-tpm-agent's socket, for a machine whose user units are not home-manager's
+# (Ubuntu: manifests/links.txt places this, install.sh enables it). NixOS hosts
+# run the agent from their own modules instead.
+#
+# %t is $XDG_RUNTIME_DIR, so the socket is /run/user/<uid>/ssh-tpm-agent.sock:
+# the path bin/ssh-host-setup.sh writes into a TPM key's Host block as
+# `IdentityAgent /run/user/%i/ssh-tpm-agent.sock`. That line, not
+# SSH_AUTH_SOCK, is how ssh finds the agent, so this runs beside whatever agent
+# the session has (GNOME's, on Ubuntu) rather than replacing it.
+[Unit]
+Description=ssh-tpm-agent socket (TPM-sealed SSH keys)
+Documentation=man:ssh-tpm-agent(1)
+
+[Socket]
+ListenStream=%t/ssh-tpm-agent.sock
+SocketMode=0600
+Service=ssh-tpm-agent.service
+
+[Install]
+WantedBy=sockets.target

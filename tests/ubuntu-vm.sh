@@ -26,6 +26,10 @@
 #   ./tests/ubuntu-vm.sh --packages      # also install the ~66 Nix packages (slow)
 #   ./tests/ubuntu-vm.sh --apt           # also run the apt steps (ddcutil), and check
 #                                        # bin/monitor-input can reach a monitor
+#   ./tests/ubuntu-vm.sh --tpm           # give the VM a TPM (swtpm), reboot after the
+#                                        # install, and log in with a TPM key through
+#                                        # ssh-tpm-agent (tests/ssh-tpm-guest.sh);
+#                                        # implies --packages --apt
 #   ./tests/ubuntu-vm.sh --keep          # leave the VM disk for inspection
 #   ./tests/ubuntu-vm.sh --shell         # drop to a shell in the guest at the end
 #   ./tests/ubuntu-vm.sh --release jammy # a different Ubuntu
@@ -47,6 +51,7 @@ CPUS=4
 DISK_SIZE="20G"
 WITH_PACKAGES=0
 WITH_APT=0
+WITH_TPM=0
 KEEP=0
 DROP_SHELL=0
 TIMEOUT=1800
@@ -56,13 +61,14 @@ log()  { printf '\033[36m[ubuntu-vm]\033[0m %s\n' "$*"; }
 warn() { printf '\033[33m[ubuntu-vm]\033[0m WARNING: %s\n' "$*" >&2; }
 die()  { printf '\033[31m[ubuntu-vm]\033[0m ERROR: %s\n' "$*" >&2; exit 1; }
 
-usage() { sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0; }
+usage() { sed -n '2,34p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0; }
 
 MEM_SET=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --packages)  WITH_PACKAGES=1 ;;
     --apt)       WITH_APT=1 ;;
+    --tpm)       WITH_TPM=1 ;;
     --keep)      KEEP=1 ;;
     --shell)     DROP_SHELL=1; KEEP=1 ;;
     --release)   RELEASE="$2"; shift ;;
@@ -78,6 +84,13 @@ done
 # ---------------------------------------------------------------------------
 # Preconditions, checked up front with actionable messages
 # ---------------------------------------------------------------------------
+# The TPM check needs the agent from the Nix packages and the tss grant from
+# the apt steps.
+if (( WITH_TPM )); then
+  WITH_PACKAGES=1
+  WITH_APT=1
+fi
+
 # Default memory depends on the mode; an explicit --mem always wins.
 if (( WITH_PACKAGES && ! MEM_SET )); then
   MEM="$MEM_WITH_PACKAGES"
@@ -95,6 +108,7 @@ need cloud-localds cloud-utils
 need ssh openssh
 need ssh-keygen openssh
 need curl curl
+(( WITH_TPM )) && need swtpm swtpm
 if (( ${#MISSING[@]} )); then
   # De-duplicated: qemu provides two of the probes, and listing it twice reads
   # like two separate problems.
@@ -103,7 +117,7 @@ if (( ${#MISSING[@]} )); then
   # rather than leaving the reader to work it out.
   die "missing tools: ${MISSING[*]}
   Run this script inside:
-    nix shell nixpkgs#qemu nixpkgs#cloud-utils nixpkgs#openssh nixpkgs#curl --command ${BASH_SOURCE[0]} $*"
+    nix shell nixpkgs#qemu nixpkgs#cloud-utils nixpkgs#openssh nixpkgs#curl nixpkgs#swtpm --command ${BASH_SOURCE[0]} $*"
 fi
 
 mkdir -p "$CACHE_DIR"
@@ -126,6 +140,10 @@ cleanup() {
     fi
     kill "$QEMU_PID" 2>/dev/null || true
     wait "$QEMU_PID" 2>/dev/null || true
+  fi
+  if [[ -n ${SWTPM_PID:-} ]]; then
+    kill "$SWTPM_PID" 2>/dev/null || true
+    wait "$SWTPM_PID" 2>/dev/null || true
   fi
   if (( KEEP )); then
     log "kept: $WORK"
@@ -201,7 +219,21 @@ if (( SSH_PORT == 0 )); then
     awk 'BEGIN{p=2222} {if ($1==p) p++} END{print p}'
   )"
 fi
-log "booting ${RELEASE} (mem=${MEM}M cpus=${CPUS}, ssh on localhost:${SSH_PORT})"
+# A software TPM 2.0 on a socket, which qemu presents as a TIS device: the
+# guest sees /dev/tpm0 and /dev/tpmrm0, as on a machine with a chip.
+TPM_ARGS=()
+if (( WITH_TPM )); then
+  mkdir -p "${WORK}/tpm"
+  swtpm socket --tpm2 --tpmstate "dir=${WORK}/tpm" \
+    --ctrl "type=unixio,path=${WORK}/tpm/sock" --log "file=${WORK}/swtpm.log" &
+  SWTPM_PID=$!
+  for _ in $(seq 1 50); do [[ -S ${WORK}/tpm/sock ]] && break; sleep 0.1; done
+  [[ -S ${WORK}/tpm/sock ]] || die "swtpm did not start; see ${WORK}/swtpm.log"
+  TPM_ARGS=(-chardev "socket,id=chrtpm,path=${WORK}/tpm/sock"
+            -tpmdev "emulator,id=tpm0,chardev=chrtpm" -device "tpm-tis,tpmdev=tpm0")
+fi
+
+log "booting ${RELEASE} (mem=${MEM}M cpus=${CPUS}, ssh on localhost:${SSH_PORT}$( ((WITH_TPM)) && echo ', swtpm'))"
 
 qemu-system-x86_64 \
   -name dotfiles-ubuntu-test \
@@ -213,6 +245,7 @@ qemu-system-x86_64 \
   -device virtio-net-pci,netdev=net0 \
   -virtfs "local,path=${REPO_DIR},mount_tag=dotfiles,security_model=none,readonly=on" \
   -device virtio-rng-pci \
+  ${TPM_ARGS[@]+"${TPM_ARGS[@]}"} \
   &
 QEMU_PID=$!
 
@@ -221,14 +254,17 @@ SSH_OPTS=(-i "${WORK}/id" -p "$SSH_PORT"
           -o LogLevel=ERROR -o ConnectTimeout=5)
 in_vm() { ssh "${SSH_OPTS[@]}" tester@127.0.0.1 "$@"; }
 
-log "waiting for ssh"
-deadline=$(( SECONDS + 300 ))
-until in_vm true 2>/dev/null; do
-  kill -0 "$QEMU_PID" 2>/dev/null || die "qemu exited early; see ${WORK}/console.log"
-  (( SECONDS < deadline )) || die "VM did not come up within 300s; see ${WORK}/console.log"
-  sleep 3
-done
-log "ssh is up"
+wait_for_ssh() {
+  log "waiting for ssh"
+  local deadline=$(( SECONDS + 300 ))
+  until in_vm true 2>/dev/null; do
+    kill -0 "$QEMU_PID" 2>/dev/null || die "qemu exited early; see ${WORK}/console.log"
+    (( SECONDS < deadline )) || die "VM did not come up within 300s; see ${WORK}/console.log"
+    sleep 3
+  done
+  log "ssh is up"
+}
+wait_for_ssh
 
 log "waiting for cloud-init to finish (it installs git/zsh and mounts the repo)"
 in_vm 'cloud-init status --wait >/dev/null 2>&1 || true'
@@ -339,10 +375,43 @@ if (( WITH_APT )); then
   fi
 fi
 
+# A TPM key end to end. Rebooted first: install.sh adds the user to tss, and a
+# group reaches a login, and the user manager that starts ssh-tpm-agent, only
+# at the next one. A reboot is the honest version of "log out and back in", and
+# also shows the socket comes up by itself at login.
+if (( WITH_TPM )); then
+  boot_id="$(in_vm 'cat /proc/sys/kernel/random/boot_id')"
+  log "rebooting, so the tss group applies as at a real next login"
+  in_vm 'sudo systemctl reboot' >/dev/null 2>&1 || true
+  # One read per pass, and only a well-formed id counts: a guest going down
+  # still accepts logins, and a failed read is not a new boot.
+  deadline=$(( SECONDS + 300 ))
+  while :; do
+    now_id="$(in_vm 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null || true)"
+    [[ $now_id =~ ^[0-9a-f-]{36}$ && $now_id != "$boot_id" ]] && break
+    kill -0 "$QEMU_PID" 2>/dev/null || die "qemu exited during the reboot; see ${WORK}/console.log"
+    (( SECONDS < deadline )) || die "the VM did not come back within 300s; see ${WORK}/console.log"
+    sleep 3
+  done
+  wait_for_ssh
+  # sshd answers before the boot is done; measure the machine once it is.
+  in_vm 'systemctl is-system-running --wait >/dev/null 2>&1; true'
+  log "running tests/ssh-tpm-guest.sh"
+  set +e
+  in_vm 'cd ~/.sidorenko_dotfiles && ./tests/ssh-tpm-guest.sh 2>&1' | tee "${WORK}/ssh-tpm.log"
+  TPM_RC=${PIPESTATUS[0]}
+  set -e
+  if (( TPM_RC != 0 )); then
+    warn "ssh-tpm-guest.sh exited ${TPM_RC}: a TPM key does not work in this VM."
+    VERIFY_RC=1
+  fi
+fi
+
 RESULTS_DIR="${CACHE_DIR}/last-ubuntu-${RELEASE}"
 mkdir -p "$RESULTS_DIR"
 cp -f "${WORK}/verify.tsv" "${WORK}/verify.log" "${WORK}/install.log" "$RESULTS_DIR/" 2>/dev/null || true
 cp -f "${WORK}/monitor-input.log" "$RESULTS_DIR/" 2>/dev/null || true
+cp -f "${WORK}/ssh-tpm.log" "$RESULTS_DIR/" 2>/dev/null || true
 cp -f "${WORK}/console.log" "$RESULTS_DIR/" 2>/dev/null || true
 
 if (( DROP_SHELL )); then

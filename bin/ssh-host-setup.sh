@@ -205,7 +205,7 @@ esac
 
 if [[ "${kind}" == tpm ]] && ! tpm_usable; then
   command -v ssh-tpm-keygen >/dev/null 2>&1 ||
-    die "ssh-tpm-keygen is not installed. It comes with ssh-tpm-agent (on NixOS: security.tpm2.enable, the tss group, and home-manager's services.ssh-tpm-agent)."
+    die "ssh-tpm-keygen is not installed. It comes with ssh-tpm-agent: on Ubuntu, install.sh with its Nix packages and apt steps (they add the tss group and the agent's socket), then log in again; on NixOS, security.tpm2.enable, the tss group, and home-manager's services.ssh-tpm-agent."
   die "No read/write access to /dev/tpmrm0. Is ${default_username} in the tss group? A new group takes effect at the next login. ls -l /dev/tpmrm0"
 fi
 

@@ -29,7 +29,8 @@ tests/              — ubuntu-vm.sh boots a CLEAN Ubuntu cloud image under
                       result with manifests/verify-applied.sh; compare-platforms.sh
                       diffs an Ubuntu run against a NixOS one; monitor-input.sh
                       drives bin/monitor-input against a fake ddcutil (also a
-                      flake check)
+                      flake check); ssh-tpm-guest.sh runs inside the Ubuntu VM
+                      (--tpm) and logs in with a TPM key through ssh-tpm-agent
 shrc                — unified shell config sourced by both bash and zsh
 gitconfig           — git defaults (delta, nvim, moor pager)
 gitconfig.personal  — optional personal identity include
@@ -43,6 +44,8 @@ alacritty/          — Alacritty terminal config (TOML; alacritty itself instal
 firefox/            — user.js, copied into every Firefox profile (never symlinked)
 nvim/               — Neovim config (LazyVim-based, Lua)
 ranger/             — ranger file manager config
+systemd/            — user units for machines whose units are not home-manager's
+                      (Ubuntu): ssh-tpm-agent's socket and service
 claude/             — Claude Code config (settings.json, CLAUDE.md, skills/; symlinked into ~/.claude)
 bin/                — custom scripts (clip, mem, ram-health, ssh-host-setup.sh,
                       ssh-remove-id, ssh-restore-yk, yk-plugged, neovide, tmux-snapshot, tmux-restore,
@@ -169,6 +172,9 @@ nix shell nixpkgs#qemu nixpkgs#cloud-utils nixpkgs#openssh nixpkgs#curl nixpkgs#
 ./tests/ubuntu-vm.sh --packages   # also install the ~64 Nix packages (slow, 8 GiB VM)
 ./tests/ubuntu-vm.sh --shell      # drop into the guest afterwards to poke around
 ./tests/ubuntu-vm.sh --apt        # also the apt steps (ddcutil), then `monitor-input check`
+./tests/ubuntu-vm.sh --tpm        # a swtpm TPM in the VM, a reboot, then a real TPM-key login
+                                  # (tests/ssh-tpm-guest.sh); implies --packages --apt.
+                                  # Add nixpkgs#swtpm to the nix shell above
 
 # Then compare the two runs on the checks they share
 ./tests/compare-platforms.sh
@@ -245,6 +251,7 @@ bash -n bin/ssh-restore-yk && shellcheck -x bin/ssh-restore-yk
 shellcheck bin/lib/ssh-keys.sh   # likewise
 sh -n bin/yk-plugged && shellcheck bin/yk-plugged   # POSIX sh: ssh_config runs it per connection
 bash -n bin/monitor-input && shellcheck bin/monitor-input && ./tests/monitor-input.sh
+bash -n tests/ssh-tpm-guest.sh && shellcheck -x tests/ssh-tpm-guest.sh   # runs only in the VM
 ```
 
 ## Important notes

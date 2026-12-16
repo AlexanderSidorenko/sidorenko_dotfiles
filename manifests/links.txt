@@ -39,6 +39,7 @@
 #
 # TAGS
 #   gui         skip when there is no graphical session
+#   linux       Linux only; darwin likewise macOS only
 #   no-nixos    skip on NixOS — something native handles it there instead
 #   nixos-only  apply only on NixOS
 
@@ -54,6 +55,11 @@ git-include     gitconfig.personal      .gitconfig
 
 # --- SSH -------------------------------------------------------------------
 ssh-include     ssh_config              .ssh/config
+# ssh-tpm-agent as a socket-activated user service, for TPM keys (packages.txt
+# has why it is no-nixos). install.sh enables the socket; the units' headers say
+# why they are not the ones `ssh-tpm-agent --install-user-units` writes.
+link            systemd/ssh-tpm-agent.socket   .config/systemd/user/ssh-tpm-agent.socket   linux,no-nixos
+link            systemd/ssh-tpm-agent.service  .config/systemd/user/ssh-tpm-agent.service  linux,no-nixos
 
 # --- Terminal / editors ----------------------------------------------------
 link            tmux.conf               .tmux.conf
