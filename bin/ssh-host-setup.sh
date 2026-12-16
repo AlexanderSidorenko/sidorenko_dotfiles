@@ -9,7 +9,8 @@
 #            .tpm file is useless on any other machine, so a compromise of this
 #            one leaves nothing behind that still works. ECDSA P-256, because
 #            TPMs have no Ed25519. Gone if the TPM is cleared or reset, which is
-#            what the YubiKey keys are for.
+#            what the YubiKey keys are for. ssh can use it only through the
+#            agent, so its block names the agent's socket (below).
 #   yubikey  A resident ed25519-sk credential with verify-required, made inside
 #            one YubiKey: a touch plus the FIDO2 PIN on every use. Run once per
 #            token. The file in ~/.ssh is only a handle; ssh-restore-yk
@@ -35,6 +36,17 @@
 # in the Host block instead. ssh tries the Host block's keys first, so the TPM
 # key is used without a touch and a YubiKey only when the TPM key is gone or
 # refused.
+#
+# A TPM key's block also gets `IdentityAgent /run/user/%i/ssh-tpm-agent.sock`,
+# so ssh finds the key whatever SSH_AUTH_SOCK is: unset in a service or a cron
+# job, or another agent's on a machine where ssh-tpm-agent is not the session's.
+# Without it ssh falls back to reading the .pub as a private key, and refuses
+# it as "UNPROTECTED". The socket is named by uid (%i), not by
+# ${XDG_RUNTIME_DIR}: ssh refuses the whole config, every Host in it, when a
+# variable it names is unset, as it is for a system service. ssh keeps the
+# first IdentityAgent it reads, so a destination that already resolves to
+# another one (`IdentityAgent none`, on a host only YubiKeys reach) stops the
+# run before any key is made.
 #
 # INSTALLING happens over ssh, logging in with a password or with a key that
 # already works, and is idempotent: a key already in authorized_keys is not
@@ -104,10 +116,17 @@ yk_only_serial() {
 
 ssh_dir="${SSH_HOST_SETUP_DIR:-$HOME/.ssh}"
 config_path="${ssh_dir}/config"
-ssh_cmd=(ssh)
-if [[ -n "${SSH_HOST_SETUP_DIR:-}" ]]; then
-  ssh_cmd+=(-F "${config_path}")
-fi
+# ssh, reading the config this run edits. Under SSH_HOST_SETUP_DIR a config
+# not written yet is an empty one: ssh -F on a missing file is an error.
+cfg_ssh() {
+  if [[ -z "${SSH_HOST_SETUP_DIR:-}" ]]; then
+    ssh "$@"
+  elif [[ -f "${config_path}" ]]; then
+    ssh -F "${config_path}" "$@"
+  else
+    ssh -F /dev/null "$@"
+  fi
+}
 
 # id -un can fail when sssd/winbind NSS lookups break.
 # Fall back to $USER / $LOGNAME; if all empty, the prompt below will require input.
@@ -135,7 +154,7 @@ if [[ -n "$(print_block)" ]]; then
   block_existed=1
   green "${config_path} already has a block for ${friendly_name}; this run adds a key to it:"
   print_block | sed 's/^/    /'
-  username="$("${ssh_cmd[@]}" -G "${friendly_name}" | awk '$1 == "user" { print $2; exit }')"
+  username="$(cfg_ssh -G "${friendly_name}" | awk '$1 == "user" { print $2; exit }')"
 else
   address_line="$(ask "Remote host address(es) (space-separated)")"
   [[ -n "${address_line}" ]] || die "At least one address is required."
@@ -145,11 +164,24 @@ fi
 
 # --- The kind of key --------------------------------------------------------
 
+# ssh-tpm-agent's socket: its own SSH_TPM_AUTH_SOCK, else where its systemd
+# unit puts it.
 tpm_socket() {
   if [[ -n "${SSH_TPM_AUTH_SOCK:-}" ]]; then
     printf '%s' "${SSH_TPM_AUTH_SOCK}"
-  elif [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
-    printf '%s' "${XDG_RUNTIME_DIR}/ssh-tpm-agent.sock"
+  else
+    printf '%s/ssh-tpm-agent.sock' "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+  fi
+}
+
+# The same socket as ~/.ssh/config names it: by %i where it is the usual one.
+tpm_agent_conf() {
+  local sock
+  sock="$(tpm_socket)"
+  if [[ "${sock}" == "/run/user/$(id -u)/ssh-tpm-agent.sock" ]]; then
+    printf '%s' '/run/user/%i/ssh-tpm-agent.sock'
+  else
+    printf '%s' "${sock}"
   fi
 }
 
@@ -175,6 +207,13 @@ if [[ "${kind}" == tpm ]] && ! tpm_usable; then
   command -v ssh-tpm-keygen >/dev/null 2>&1 ||
     die "ssh-tpm-keygen is not installed. It comes with ssh-tpm-agent (on NixOS: security.tpm2.enable, the tss group, and home-manager's services.ssh-tpm-agent)."
   die "No read/write access to /dev/tpmrm0. Is ${default_username} in the tss group? A new group takes effect at the next login. ls -l /dev/tpmrm0"
+fi
+
+if [[ "${kind}" == tpm ]]; then
+  current_agent="$(cfg_ssh -G "${friendly_name}" | awk '$1 == "identityagent" { $1 = ""; sub(/^ /, ""); print; exit }')"
+  if [[ -n "${current_agent}" && "${current_agent}" != "$(tpm_socket)" ]]; then
+    die "ssh resolves IdentityAgent ${current_agent} for ${friendly_name}, and keeps the first value it reads, so a TPM key there would never reach ssh-tpm-agent ($(tpm_socket)). If ${friendly_name} is meant to take a TPM key, change that line in ${config_path} first."
+  fi
 fi
 
 # reuse / overwrite / abort, for a key whose files are already there.
@@ -212,14 +251,11 @@ tpm)
       die "ssh-tpm-keygen failed. If it mentions authorization (TPM_RC_BAD_AUTH, AUTH_FAIL), the TPM's owner hierarchy has a password, which Windows or a provisioning tool may have set. Check with: tpm2_getcap properties-variable | grep ownerAuthSet"
   fi
   sock="$(tpm_socket)"
-  if [[ -n "${sock}" && -S "${sock}" ]]; then
+  if [[ -S "${sock}" ]]; then
     SSH_TPM_AUTH_SOCK="${sock}" ssh-tpm-add "${key_path}.tpm" ||
       yellow "ssh-tpm-add failed; ssh-tpm-agent will load the key from ${ssh_dir} when it next starts."
   else
     yellow "ssh-tpm-agent is not running here; it loads the key from ${ssh_dir} when it starts."
-  fi
-  if [[ -n "${sock}" && "${SSH_AUTH_SOCK:-}" != "${sock}" ]]; then
-    yellow "SSH_AUTH_SOCK is '${SSH_AUTH_SOCK:-}', not ssh-tpm-agent's ${sock}, so ssh will not find this key until ssh-tpm-agent is the session's agent."
   fi
   new_idfiles+=("${key_path}.pub")
   new_pubs+=("${key_path}.pub")
@@ -354,6 +390,11 @@ for i in "${!new_idfiles[@]}"; do
     die "No Host block for ${friendly_name} to put a YubiKey's Match block after."
   mv -- "${tmp_config}.next" "${tmp_config}"
 done
+if [[ " ${new_kinds[*]} " == *" tpm "* ]]; then
+  ssh_config_add_agent "${tmp_config}" "${friendly_name}" "$(tpm_agent_conf)" >"${tmp_config}.next" ||
+    die "No Host block for ${friendly_name} to name ssh-tpm-agent in."
+  mv -- "${tmp_config}.next" "${tmp_config}"
+fi
 
 green "Proposed ssh config diff:"
 if [[ -f "${config_path}" ]]; then
@@ -380,7 +421,7 @@ fi
 default_install=p
 if ((block_existed)); then default_install=k; fi
 # A git forge takes keys in its web UI only; ssh there runs no commands.
-dest_host="$("${ssh_cmd[@]}" -G "${friendly_name}" | awk '$1 == "hostname" { print $2; exit }')"
+dest_host="$(cfg_ssh -G "${friendly_name}" | awk '$1 == "hostname" { print $2; exit }')"
 if [[ "${username}" == git || "${dest_host}" == *github.com || "${dest_host}" == *gitlab.com ]]; then
   default_install=m
 fi
@@ -418,7 +459,7 @@ p | k)
   if [[ "${install_mode}" == p ]]; then
     install_opts+=(-o "PreferredAuthentications=password,keyboard-interactive" -o PubkeyAuthentication=no)
   fi
-  printf '%s' "${payload}" | "${ssh_cmd[@]}" "${install_opts[@]}" "${friendly_name}" "${remote_install}" ||
+  printf '%s' "${payload}" | cfg_ssh "${install_opts[@]}" "${friendly_name}" "${remote_install}" ||
     die "Installing over ssh failed. Nothing else was changed on ${friendly_name}."
   ;;
 m)
@@ -444,7 +485,10 @@ verify="$(ask "Verify a fresh login that can use ONLY the new key(s)? (Y/n)" Y)"
 # Resolve the destination once through the config, then connect with -F
 # /dev/null and those values spelled out: IdentityFile lines accumulate, so a
 # login through the config could succeed with an older key and prove nothing.
-resolved="$("${ssh_cmd[@]}" -G "${friendly_name}")"
+# A TPM key goes through the agent the config resolves, or SSH_AUTH_SOCK where
+# it names none, as a plain `ssh` would: a block that cannot reach
+# ssh-tpm-agent fails here rather than passing on a socket this script found.
+resolved="$(cfg_ssh -G "${friendly_name}")"
 get() { awk -v k="$1" '$1 == k { $1 = ""; sub(/^ /, ""); print; exit }' <<<"${resolved}"; }
 verify_opts=(
   -F /dev/null -T
@@ -464,7 +508,10 @@ failed=0
 for i in "${!new_idfiles[@]}"; do
   f="${new_idfiles[$i]}"
   agent=none
-  if [[ "${new_kinds[$i]}" == tpm ]]; then agent="$(tpm_socket)"; fi
+  if [[ "${new_kinds[$i]}" == tpm ]]; then
+    agent="$(get identityagent)"
+    agent="${agent:-SSH_AUTH_SOCK}"
+  fi
   green "Logging in to ${friendly_name} with ${f} only$([[ ${new_kinds[$i]} == yubikey ]] && echo ": plug in YubiKey ${f##*_}, enter its PIN, then touch it")."
   out="$(mktemp)"
   set +e
