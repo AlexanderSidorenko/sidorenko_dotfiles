@@ -498,6 +498,7 @@ verify_opts=(
   -o "StrictHostKeyChecking=$(get stricthostkeychecking)"
   -o ControlMaster=no -o ControlPath=none
   -o IdentitiesOnly=yes -o PreferredAuthentications=publickey
+  -o LogLevel=VERBOSE
 )
 proxy_jump="$(get proxyjump)"
 if [[ -n "${proxy_jump}" && "${proxy_jump}" != none ]]; then verify_opts+=(-o "ProxyJump=${proxy_jump}"); fi
@@ -524,8 +525,10 @@ for i in "${!new_idfiles[@]}"; do
   rc="${PIPESTATUS[0]}"
   set -e
   # Git forges authenticate the key, then refuse the command with a non-zero
-  # exit; their greeting is the success signal there.
-  if [[ "${rc}" == 0 ]] || grep -qiE 'successfully authenticated|^Hi [^ ]+!' "${out}"; then
+  # exit, each in its own words: GitHub greets, Forgejo (Codeberg's too) says
+  # "Too few arguments". LogLevel=VERBOSE has ssh itself say when the key got
+  # in, whatever the server does next.
+  if [[ "${rc}" == 0 ]] || grep -q '^Authenticated to .* using "publickey"' "${out}"; then
     green "OK: ${f} logs in to ${friendly_name}."
   else
     printf "%b%s%b\n" "$RED" "FAILED: ${f} did not log in to ${friendly_name} (ssh exit ${rc})." "$RESET"
