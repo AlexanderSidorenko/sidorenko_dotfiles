@@ -379,9 +379,9 @@ the reverse) — it is **not** a claim that published commits are immutable.
   log: `git diff <backup-ref> <branch>` empty, or the two `^{tree}` hashes equal.
   Tag the old tip first (`git branch backup/... <branch>`) so there is something
   to compare against and fall back to.
-- Pushing still requires explicit per-push confirmation (see the push policy
-  below). "Rewriting is allowed" and "ask before publishing" are independent
-  rules; neither implies the other.
+- Publishing a rewrite (a force-push) still needs the owner's go-ahead for
+  that push (global `~/.claude/CLAUDE.md`). "Rewriting is allowed" and "ask
+  before force-pushing" are independent rules; neither implies the other.
 
 ### The rule that matters: never leak
 Never commit work-/employer-specific content to `master` or push it to `origin`
@@ -397,10 +397,10 @@ work-specific, **STOP and ASK** — never guess toward `master`.
 2. If a `job` remote exists: `git fetch job`; rebase `job` if behind.
 
 ### Where a change goes (classify and switch branch BEFORE editing)
-- Generic / machine-agnostic → `master`; when a push is requested, it goes to
-  `master` on both `origin` and `forgejo`.
-- Work-/machine-specific → `job`; when a push is requested, it goes to the `job`
-  remote. Never `origin` or `forgejo`.
+- Generic / machine-agnostic → `master`; its push goes to `master` on both
+  `origin` and `forgejo`.
+- Work-/machine-specific → `job`; its push goes to the `job` remote. Never
+  `origin` or `forgejo`.
 - After a generic commit lands on `master` (work machine): rebase `job` onto the
   new `master`; push (`--force-with-lease`, to the `job` remote) only on request.
 
@@ -439,9 +439,8 @@ sometimes unreachable: when one push fails, still make the other, and report the
 failed one so it is caught up later. A remote left behind silently is the same
 failure as an unpushed commit, only slower to notice.
 
-This deliberately overrides the global default in `~/.claude/CLAUDE.md`, which
-requires per-push confirmation and grants the exception to repos that state their
-own policy. This is that statement.
+This is the global default in `~/.claude/CLAUDE.md` (commit as you go, push every
+commit to a branch that has an upstream), stated here for this repo's two remotes.
 
 What does *not* relax, because it governs **what** is published rather than
 whether to publish:

@@ -5,26 +5,27 @@ to every project on every machine. Machine-specific instructions do NOT belong
 here — they go in `~/.claude/CLAUDE.machine.md` (untracked), imported at the
 bottom of this file.
 
-## Git: commit only when asked, then push it at once
+## Git: commit as you go, push every commit
 
 Before starting work in a repo, fetch the remote(s) and rebase if behind.
 
-Do NOT `git commit` unless I ask for one. Judging a change "finished" is not a
-reason to commit it, and work I am still giving feedback on is not finished —
-if I am correcting you, the thing is still moving. Leave it in the working tree
-and say it is ready; I will tell you when to commit.
+Commit as you see fit while you work, without asking: each step that is
+complete and works on its own is a commit. I drop in between other things
+and read what is pushed, so work left in a working tree is work I cannot
+see.
 
-Push every commit as soon as it is made, to each remote its branch goes to,
-without asking: a commit left unpushed strands the work on one machine. When a
-remote is unreachable, push to the others, say which one failed, and push to it
-once it is back. A repo's or a skill's own instructions may keep a branch local;
-for that branch, they win.
+Push every commit as soon as it is made, without asking, when its branch
+already has an upstream: a commit left unpushed strands the work on one
+machine. When a remote is unreachable, push to the others, say which one
+failed, and push to it once it is back. A repo's or a skill's own
+instructions may keep a branch local; for that branch, they win.
 
-A push that rewrites remote history (a force-push) still needs my go-ahead for
-that push.
+A branch with no upstream yet (one you created) is committed to freely, but
+ask me before its first push: creating a branch on a remote is mine to
+decide.
 
-The push rule decides what happens to a commit that exists. It never decides
-whether to make one: commit only after I have said commit.
+A push that rewrites remote history (a force-push) is often fine, but ask me
+first, every time, for that push.
 
 ## Git: commit by checking out the branch, never with plumbing
 
