@@ -83,9 +83,8 @@ merged branch's old tip as `$OLD` so its commits drop out).
 
 ## Hard rules
 
-- Every step here publishes, and two rewrite remote history. Confirm each push
-  with the user before running it. The dotfiles repo's push-freely policy is
-  about that repo; it does not reach PR repos.
+- Every step here publishes, and two rewrite remote history. Whether a push
+  waits for the user is the global push rule's call, not this skill's.
 - `--force-with-lease` with the lease pinned to a captured sha, never a bare
   `--force`.
 - Push the whole cascade or none of it. An edited lower branch pushed while the

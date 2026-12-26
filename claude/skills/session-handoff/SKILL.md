@@ -136,7 +136,7 @@ re-derivable from one command is a line, not a section.
 2. **Threads** — a compact table: thread | state (§4) | where it lives (§3).
 3. **Committed** — one row per commit, short sha and subject, pushed or not.
 4. **Uncommitted** — grouped by thread, with the not-from-this-session bucket
-   separate, and for each group the commit it would become if asked.
+   separate, and for each group the commit it would become.
 5. **Machine state** — only what the session changed and what it is now.
 6. **Questions** (§5), then **next steps** (§6).
 
@@ -147,9 +147,9 @@ last `/clear` is not one of those; the user cleared it.
 ## Hard rules
 
 - Read-only. No commits, no pushes, no applies, no restarts, no tidying of
-  stray files. Reporting that something is uncommitted is not permission to
-  commit it — that needs the user's explicit go-ahead, and then
-  `curate-commits` writes it.
+  stray files. The handoff only reports: what it finds uncommitted is
+  committed after it, under the global commit rule, and `curate-commits`
+  writes it.
 - Never report a state you did not just observe. What you cannot check — it
   needs sudo, or the user's eyes — is reported as unverified, with the check
   named.

@@ -60,8 +60,8 @@ nothing to stash:
 git worktree add -b explain/<scope> ../<repo>-explain-<scope> HEAD
 ```
 
-Invoking this skill is the request to commit on the explain branch, and
-only there. Commit as you go so the work survives a compacted context.
+Commit on the explain branch only, never on the branch you left. Commit as
+you go, so the work survives a compacted context.
 
 ## 3. Read
 
